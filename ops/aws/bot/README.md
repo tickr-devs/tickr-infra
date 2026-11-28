@@ -20,7 +20,8 @@ monthly cost at the same time.
 | `aws_eip.bot` | Fixed address: the domain's A record at Namecheap and the Webull key binding. |
 | `aws_security_group.bot` | Port 443 in, nothing else. No SSH: sessions through SSM. |
 | `aws_secretsmanager_secret.bot_env` (`tickr-bot/env`) | The bot's credential variables, filled by the owner. A resource policy denies reading the value to every principal but the server role, account admins included (they can still write it, and change the policy on the record). This guards the API call only: anyone allowed to open an SSM session on the server gets a shell there and can read the value through the server role. CloudTrail records every session, so keep SSM session rights to the owner. |
-| `aws_iam_role.bot` | SSM sessions, read of that one secret, one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
+| `aws_secretsmanager_secret.bot_apns` (`tickr-bot/apns`) | The Apple push key variables (`TICKR_APNS_KEY_ID`, `TICKR_APNS_TEAM_ID`, `TICKR_APNS_KEY`), with the same read policy. A separate secret because `tickr-bot/env` cannot be read back to add names to it; this one is written whole on its own. `tickr-secrets` merges both and refuses a name present in both; while it has no value the server runs without push. |
+| `aws_iam_role.bot` | SSM sessions, read of those two secrets, one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
 | Alarms `tickr-bot-system-check`, `tickr-bot-instance-check` | AWS hardware failure: the server is recovered onto new hardware and the owner is mailed. Operating system hung: mail only (a reboot is the owner's call while a position may be open). |
 | Alarm `tickr-bot-cpu-surplus-charged` | Any hour in which CPU above the t3 baseline was billed: the signal to resize on measured load. About 0.10 USD a month (one standard alarm). |
 | Metadata: hop limit 1 and `tickr-imds-block.service` | Only root's host units (secrets, heartbeat, image pull) reach the server role; the bot's containers (host networking, uid `service_uid`) are refused the metadata address. |
@@ -45,8 +46,8 @@ Confirm the e-mail from AWS Notifications once. Commit `.terraform.lock.hcl` aft
 One JSON object, variable name to value, with the names the bot reads (`config/bot.toml`): the
 active environment's Webull app key and secret, `TICKR_TELEGRAM_BOT_TOKEN`,
 `TICKR_TELEGRAM_CHAT_ID` (Telegram is the alert channel on the server; preflight refuses
-without both), and the Massive key when the live feed needs it. Write it from a file
-that never enters the repo, then delete the file:
+without both), and the Massive key when the live feed needs it. The Apple push key has its own
+secret (below). Write it from a file that never enters the repo, then delete the file:
 
 ```sh
 aws secretsmanager put-secret-value --secret-id tickr-bot/env --secret-string file://bot-env.json
@@ -58,6 +59,23 @@ Never paste a value into a chat, a commit or a shell history.
 If the server already runs (the usual case: the apply creates the secret empty), load the new
 value once in an SSM session: `sudo systemctl restart tickr-secrets` (a reboot does the same).
 Until then the bot's jobs refuse to start, as they require `tickr-secrets.service`.
+
+### Apple push key
+
+The `.p8` key goes in `TICKR_APNS_KEY` as base64 on one line (`config/bot.toml` of tickr-bot names
+the three variables). `jq` builds the JSON on stdin, so the key never lands in a file, an
+argument or the shell history:
+
+```sh
+K=~/.config/tickr/apns/AuthKey_<key id>.p8
+base64 -i "$K" | tr -d '\n' \
+  | jq -Rc --arg id '<key id>' --arg team '<team id>' \
+      '{TICKR_APNS_KEY_ID: $id, TICKR_APNS_TEAM_ID: $team, TICKR_APNS_KEY: .}' \
+  | aws secretsmanager put-secret-value --secret-id tickr-bot/apns --secret-string file:///dev/stdin \
+      --query VersionId --output text
+```
+
+Then load it as above (`sudo systemctl restart tickr-secrets`).
 
 ## Changes on a running server
 
@@ -173,6 +191,25 @@ leak nothing, and the owner has decided which commands may be reached from the i
 1. `terraform apply -var expose_api=true ...` opens 443.
 2. In an SSM session on the server: `sudo systemctl enable --now caddy`.
 3. Add the `bot_domain` A record at the registrar, pointing at `server_address`.
+
+### tickr-secrets on the running server
+
+A change to `files/tickr-secrets` reaches the running server through SSM. Apply Terraform first:
+the server role must be allowed to read every secret the script reads, or it refuses and the
+bot's jobs do not start. The copy is checked against the sha256 of the Mac's file before it
+replaces the running one. The new file takes effect at the next
+`systemctl restart tickr-secrets` (run it while flat: the bot's jobs restart with it):
+```sh
+cd ~/Development/tickr-infra/ops/aws/bot && export AWS_PROFILE=tickr
+IID=$(terraform output -raw instance_id)
+B=$(base64 < files/tickr-secrets | tr -d '\n')
+H=$(shasum -a 256 files/tickr-secrets | cut -d' ' -f1)
+ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+  --parameters "commands=[\"set -e\",\"echo $B | base64 -d > /usr/local/bin/tickr-secrets.new\",\"echo '$H  /usr/local/bin/tickr-secrets.new' | sha256sum -c\",\"chmod 755 /usr/local/bin/tickr-secrets.new\",\"mv /usr/local/bin/tickr-secrets.new /usr/local/bin/tickr-secrets\",\"echo installed\"]" \
+  --query Command.CommandId --output text)
+sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
+```
+The output must end with `installed`.
 
 ### Caddyfile on the running server
 
