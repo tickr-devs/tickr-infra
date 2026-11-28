@@ -13,6 +13,11 @@ output "bot_secret" {
   value       = aws_secretsmanager_secret.bot_env.name
 }
 
+output "apns_secret" {
+  description = "Secrets Manager secret the owner fills with the Apple push key variables (README)."
+  value       = aws_secretsmanager_secret.bot_apns.name
+}
+
 output "image_repository" {
   description = "Registry the server pulls the release image from (tag = commit)."
   value       = aws_ecr_repository.bot.repository_url

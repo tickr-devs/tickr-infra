@@ -75,6 +75,21 @@ resource "aws_secretsmanager_secret_policy" "bot_env" {
   policy     = data.aws_iam_policy_document.bot_env.json
 }
 
+# The Apple push key and its ids (TICKR_APNS_KEY_ID, TICKR_APNS_TEAM_ID, TICKR_APNS_KEY) as a
+# second JSON object. Kept apart from tickr-bot/env because nobody but the server can read that
+# one, so adding names to it would mean rewriting every value; this one is written whole on its
+# own. tickr-secrets merges both into one env file and refuses a name present in both. Same
+# read policy as tickr-bot/env.
+resource "aws_secretsmanager_secret" "bot_apns" {
+  name        = "tickr-bot/apns"
+  description = "Tickr bot Apple push key variables, JSON object of NAME to value; read only by the bot server role"
+}
+
+resource "aws_secretsmanager_secret_policy" "bot_apns" {
+  secret_arn = aws_secretsmanager_secret.bot_apns.arn
+  policy     = data.aws_iam_policy_document.bot_env.json
+}
+
 # --- Machine role ---------------------------------------------------------------------------
 
 data "aws_iam_policy_document" "ec2_assume" {
@@ -102,7 +117,7 @@ data "aws_iam_policy_document" "bot" {
   statement {
     sid       = "ReadOwnSecret"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.bot_env.arn]
+    resources = [aws_secretsmanager_secret.bot_env.arn, aws_secretsmanager_secret.bot_apns.arn]
   }
   # The managed SSM policy allows reading any parameter; the server needs none.
   statement {
