@@ -13,7 +13,7 @@ What it creates:
 - **GuardDuty** (only with `guardduty_enabled = true`): flags a stolen key used from an unusual
   place, crypto-mining, port scans and the like, and mails findings of severity
   `guardduty_min_severity` (4, medium) and up. Priced by the account's events and traffic: a few
-  USD a month here. Off until the owner says yes on that sum.
+  USD a month here. Off until that sum is approved.
 
 ## Apply (owner, on the Mac)
 

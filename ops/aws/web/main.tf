@@ -1,5 +1,5 @@
 # tickr.bot web server (web/, ops/aws/web/README.md): one small machine for the public site, the
-# Django app and its Postgres, apart from the bot (owner decision 2026-11-25). A break-in through
+# Django app and its Postgres, apart from the bot. A break-in through
 # the website must not reach the broker keys: this stack shares no role, secret or network with
 # the bot. No inbound SSH: the owner reaches the machine through SSM only.
 

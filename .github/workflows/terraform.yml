@@ -50,6 +50,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      # Here because this required job runs once per pull request (the other one per stack).
+      - name: No chat quotes or decision attributions in tracked files
+        run: python3 .github/scripts/check_no_chat.py
       - name: Compare service_uid with the image users
         run: |
           set -eu
