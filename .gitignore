@@ -10,3 +10,5 @@ crash.log
 !example.tfvars
 .env
 .env.*
+__pycache__/
+*.pyc
