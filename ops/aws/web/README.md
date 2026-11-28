@@ -1,7 +1,7 @@
 # Web stack (AWS): tickr.bot
 
 One small server for the public site, the web app (`web/`) and its Postgres, apart from the bot
-(owner decision 2026-11-25: a break-in through the website must not reach the broker keys).
+(a break-in through the website must not reach the broker keys).
 It shares no role, secret or network with the bot. DNS stays at Namecheap.
 
 What it creates (about **11.40 USD a month**):

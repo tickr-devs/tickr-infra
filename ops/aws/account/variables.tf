@@ -11,7 +11,7 @@ variable "audit_log_keep_days" {
 }
 
 variable "guardduty_enabled" {
-  description = "Turn on GuardDuty threat detection (stolen keys used from odd places, crypto-mining, scans) with findings mailed to alert_email. Paid by volume of account events and traffic, a few USD a month for this account: stays false until the owner says yes on that sum."
+  description = "Turn on GuardDuty threat detection (stolen keys used from odd places, crypto-mining, scans) with findings mailed to alert_email. Paid by volume of account events and traffic, a few USD a month for this account: stays false until that sum is approved."
   type        = bool
   default     = false
 }

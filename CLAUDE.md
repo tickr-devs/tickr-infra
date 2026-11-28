@@ -18,6 +18,7 @@ Terraform of the Tickr servers (bot, web, account settings). Split out of tickr-
    tickr-bot in the immutable owner@id/name@id form.
 5. **Never weaken protections** (prevent_destroy, termination protection, deletion policies) to
    make a plan pass.
+6. **No chat in the repository.** Code, config, comments, tests, scripts and docs never quote a chat or a person (in any language), never attribute a choice to someone with a date ("owner 2026-11-20", "the owner asked", "owner-approved"), and never name a thread, message id or reviewer letter (cmsg_…, claude-NNN, codex-NNN, "Codex said", "Fable on #N"). A comment says what the code does and why in technical terms; a decision log states the decision itself in neutral words. `.github/scripts/check_no_chat.py` enforces this in CI.
 
 ## How we work
 
