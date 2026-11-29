@@ -5,6 +5,9 @@
 *.tfstate.*
 *.tfplan
 crash.log
+# Lambda zips built by archive_file at plan time.
+.build/
+__pycache__/
 # Values passed at apply time (personal data such as alert_email).
 *.tfvars
 !example.tfvars

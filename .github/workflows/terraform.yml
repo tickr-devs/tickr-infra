@@ -1,6 +1,6 @@
 name: terraform
-# Checks the infrastructure code in ops/aws/ (the bot server, the web server and the account
-# settings; the training stack stays in tickr-bot with the research code it runs): formatting and
+# Checks the infrastructure code in ops/aws/ (the bot server, the web server, the account
+# settings and the labels machine's deadline Lambda; the training stack stays in tickr-bot with the research code it runs): formatting and
 # `terraform validate` with providers downloaded but no AWS credentials, so nothing is read from or
 # changed in the account. Applying stays the owner's step on his Mac. Both jobs are required
 # checks, so they run on every pull request, in the merge queue and on main (no path filters).
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stack: [ops/aws/bot, ops/aws/web, ops/aws/account]
+        stack: [ops/aws/bot, ops/aws/web, ops/aws/account, ops/aws/labels-deadline]
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
@@ -38,8 +38,12 @@ jobs:
       - name: User data size
         # validate never renders templatefile(); this renders each first-boot script and fails
         # above EC2's 16 KB user-data limit (ops/aws/checks/user_data_size.py).
-        if: matrix.stack != 'ops/aws/account'
+        if: matrix.stack == 'ops/aws/bot' || matrix.stack == 'ops/aws/web'
         run: python3 ops/aws/checks/user_data_size.py ${{ matrix.stack }}
+      - name: Lambda unit tests
+        # The deadline Lambda's logic against stubbed AWS clients (no boto3, no credentials).
+        if: matrix.stack == 'ops/aws/labels-deadline'
+        run: python3 -m unittest discover -s ${{ matrix.stack }}/lambda -v
   server-uids:
     # Each server's service account and its image's user share one uid (the bind-mounted secrets
     # are mode 600). The images are built in the sibling public repos, so their files are read from
