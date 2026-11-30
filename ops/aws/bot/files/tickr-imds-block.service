@@ -4,6 +4,9 @@
 # auth.env), so only root's host units reach the role: tickr-secrets, tickr-heartbeat and
 # tickr-image-pull. Amazon Time Sync (169.254.169.123) is a different address and stays open.
 # Re-applied at every boot, before Docker starts any container; docker.service requires it.
+# Each uid must be a number without a leading zero: iptables would also take a name or a range
+# (0-4294967294 refuses metadata to root, and so to tickr-secrets), and 0 is root itself.
+# A value failing that fails this unit, like any failed rule, so Docker and no container start.
 [Unit]
 Description=Tickr: the container accounts may not reach the instance metadata (server role)
 Before=docker.service
@@ -16,8 +19,8 @@ RemainAfterExit=yes
 EnvironmentFile=/srv/tickr/etc/uid.env
 # Optional: absent until tickr-auth-setup wrote it; the bot's rule never depends on tickr-auth.
 EnvironmentFile=-/srv/tickr/etc/auth.env
-ExecStart=/bin/sh -c 'iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_SERVICE_UID" -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_SERVICE_UID" -j REJECT'
-ExecStart=/bin/sh -c '[ -z "$TICKR_AUTH_UID" ] || iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_AUTH_UID" -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_AUTH_UID" -j REJECT'
+ExecStart=/bin/sh -c 'case "$TICKR_SERVICE_UID" in ""|0*|*[!0-9]*) echo "tickr-imds-block: TICKR_SERVICE_UID in uid.env is not a uid number" >&2; exit 1;; esac; iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_SERVICE_UID" -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_SERVICE_UID" -j REJECT'
+ExecStart=/bin/sh -c '[ -z "$TICKR_AUTH_UID" ] && exit 0; case "$TICKR_AUTH_UID" in 0*|*[!0-9]*) echo "tickr-imds-block: TICKR_AUTH_UID in auth.env is not a uid number" >&2; exit 1;; esac; iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_AUTH_UID" -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner "$TICKR_AUTH_UID" -j REJECT'
 
 [Install]
 WantedBy=multi-user.target

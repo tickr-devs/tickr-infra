@@ -1,9 +1,13 @@
 # Stops tickr-auth's containers when its uid's firewall rules are not exactly in place
-# (tickr-auth-firewall --guard). Started every minute by tickr-auth-guard.timer.
+# (tickr-auth-firewall --guard), and sends the alert point the alarm tickr-bot-auth-guard mails
+# the owner about. Started every minute by tickr-auth-guard.timer, and by OnFailure= of
+# tickr-auth-firewall.service.
 [Unit]
 Description=Tickr: stop tickr-auth if its firewall rules are gone
 After=docker.service tickr-auth-firewall.service
 
 [Service]
 Type=oneshot
+# Region for the alert point (aws cloudwatch put-metric-data).
+EnvironmentFile=/srv/tickr/etc/aws.env
 ExecStart=/usr/local/bin/tickr-auth-firewall --guard

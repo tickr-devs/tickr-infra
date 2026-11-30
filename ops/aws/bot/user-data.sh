@@ -79,7 +79,7 @@ printf 'TICKR_AUTH_UID=%s\nTICKR_AUTH_PORT=%s\nTICKR_AUTH_REVOKE_PORT=%s\n' \
 chmod 644 /srv/tickr/etc/auth.env
 echo "TICKR_DOMAIN=${bot_domain}" > /srv/tickr/etc/domain.env
 chmod 644 /srv/tickr/etc/domain.env
-# Region for the AWS CLI in tickr-secrets and tickr-heartbeat, so it never depends on a lookup.
+# Region for the AWS CLI in tickr-secrets, tickr-heartbeat and tickr-auth-guard, so it never depends on a lookup.
 echo "AWS_DEFAULT_REGION=${region}" > /srv/tickr/etc/aws.env
 chmod 644 /srv/tickr/etc/aws.env
 # Where release images come from (not a secret); tickr-image-pull and deploy-server.sh read it.

@@ -17,8 +17,11 @@
 #   tickr-auth-firewall --check   change nothing; exit 1 unless the rules are in place exactly
 #                                 (run before every start of tickr-auth, README)
 #   tickr-auth-firewall --guard   the check, and on failure stop tickr-auth's containers (run every
-#                                 minute by tickr-auth-guard.timer), so rules lost while it runs
-#                                 stop it instead of leaving it unfenced
+#                                 minute by tickr-auth-guard.timer, and by the firewall unit's
+#                                 OnFailure=), so rules lost while it runs stop it instead of
+#                                 leaving it unfenced. Each failure also sends one point of the
+#                                 CloudWatch metric Tickr/Bot AuthGuardStopped; the alarm
+#                                 tickr-bot-auth-guard (main.tf) mails the owner.
 set -euo pipefail
 
 mode=apply
@@ -29,15 +32,34 @@ case "${1:-}" in
   *) echo "tickr-auth-firewall: give no argument, --check or --guard" >&2; exit 2 ;;
 esac
 
+# The guard's response to any failure, its own unreadable settings included: stop tickr-auth's
+# containers first, then tell the owner. An alert that cannot be sent never undoes the stop.
+guard_stop() {
+  if docker ps -q --filter label=com.docker.compose.project=tickr-auth | xargs -r docker stop; then
+    echo "tickr-auth-firewall: rules not in place, tickr-auth stopped" >&2
+  else
+    echo "tickr-auth-firewall: rules not in place, and stopping tickr-auth failed" >&2
+  fi
+  aws cloudwatch put-metric-data --namespace Tickr/Bot --metric-name AuthGuardStopped --value 1 \
+    || echo "tickr-auth-firewall: the alert point could not be sent" >&2
+  exit 1
+}
+fail() {  # $1 = why; in guard mode the containers are stopped too
+  echo "tickr-auth-firewall: $1" >&2
+  [ "$mode" = guard ] && guard_stop
+  exit 1
+}
+
 env=/srv/tickr/etc/auth.env
-[ -r "$env" ] || { echo "tickr-auth-firewall: $env is missing" >&2; exit 1; }
-# Read each value, never source the file.
-value() { sed -n "s/^$1=\([0-9]*\)$/\1/p" "$env"; }
+[ -r "$env" ] || fail "$env is missing"
+# Read each value, never source the file. A number has no leading zero, so uid 0 (root) and
+# spellings of it are refused.
+value() { sed -n "s/^$1=\([1-9][0-9]*\)$/\1/p" "$env"; }
 uid=$(value TICKR_AUTH_UID)
 port=$(value TICKR_AUTH_PORT)
 revoke=$(value TICKR_AUTH_REVOKE_PORT)
 for name in uid port revoke; do
-  [ -n "${!name}" ] || { echo "tickr-auth-firewall: $env lacks a number for $name" >&2; exit 1; }
+  [ -n "${!name}" ] || fail "$env lacks a number for $name"
 done
 
 chain=TICKR-AUTH-OUT
@@ -95,9 +117,7 @@ fi
 if [ "$mode" = guard ]; then
   # check exits the subshell on a failure; only then are the containers stopped.
   if ! (checks); then
-    docker ps -q --filter label=com.docker.compose.project=tickr-auth | xargs -r docker stop
-    echo "tickr-auth-firewall: rules missing, tickr-auth stopped" >&2
-    exit 1
+    guard_stop
   fi
   exit 0
 fi

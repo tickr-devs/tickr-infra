@@ -238,7 +238,9 @@ The account service (tickr-bot `docs/auth.md`, image `tickr-bot:auth-<commit>`, 
 | `aws_ebs_volume.auth` (1 GiB gp3, encrypted, `prevent_destroy`) at `/srv/tickr/auth/data` | Its SQLite store ([store] `store_dir`), 0700 `tickr-auth`, on a disk of its own: never mounted into the bot's containers, and a restore of one service never rolls back the other. Snapshotted nightly with the data disk (same tag and policy). |
 | `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot after `tickr-imds-block`: it may answer on `auth_port` (packets from that port that open no connection) and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route), nothing else: no other loopback port, no instance metadata, no internet. Only refusing rules may precede its jump in OUTPUT; the apply moves a misplaced jump first. Metadata is also refused to the uid by `tickr-imds-block`, which Docker requires, so the server role stays out of reach when this chain fails. |
 | `docker-tickr.conf` (drop-in for docker.service) | Docker requires `tickr-imds-block` (no container starts without it) and waits for `tickr-auth-firewall` without requiring it: a failed or restarted auth firewall never stops Docker or the bot. Its failure starts `tickr-auth-guard.service` (`OnFailure=`), which stops tickr-auth's containers only. |
-| `tickr-auth-guard.timer` | Every minute `tickr-auth-firewall --guard` compares the rules with what they must be (chain exact, jump first in OUTPUT) and stops tickr-auth's containers if they differ, so a flush or reload while it runs stops it within a minute. The start below runs the same check first. |
+| `tickr-auth-guard.timer` | Every minute `tickr-auth-firewall --guard` compares the rules with what they must be (chain exact, jump first in OUTPUT) and stops tickr-auth's containers if they differ or its settings in `auth.env` are not numbers, so a flush or reload while it runs stops it within a minute. The start below runs the same check first. |
+| Alarm `tickr-bot-auth-guard` | Each time the guard stops tickr-auth it sends one point of `Tickr/Bot AuthGuardStopped`; any point mails the owner through `tickr-bot-alarms`, and the alarm mails OK a minute after the rules are back. About 0.10 USD a month (one alarm; the metric costs nothing in months without a point). |
+| uid numbers | `tickr-imds-block` and `tickr-auth-firewall` take a uid only as a number without a leading zero: iptables would also take a name or a range (`0-4294967294` would refuse metadata to root's units too), and 0 is root. A bad value in `uid.env` or `auth.env` fails `tickr-imds-block`, which Docker requires. |
 | Caddy route `/auth/v1/*` | To `127.0.0.1:auth_port` with the path and Host unchanged, `X-Forwarded-For` set to the TCP client, no `Cookie` passed in and no `Set-Cookie` out. Everything else still goes to the trading API; its revoke route has its own loopback port, which Caddy never forwards to. |
 | `tickr-image-pull auth <commit>` | Pulls `auth-<commit>` and marks it `release-auth-<commit>`, kept like the bot's releases. |
 
@@ -251,7 +253,8 @@ it to the server, mount it read-only on `/mnt/auth-restore`, run
 expect `('ok',)`, unmount, detach and delete that volume (cents, minutes).
 
 Monthly cost: the secret 0.40 USD, the disk 0.08 USD, its snapshots under 0.01 USD (a store of a
-few MB), the extra images in the registry under 0.05 USD: about 0.55 USD in all. The service
+few MB), the extra images in the registry under 0.05 USD, the guard's alarm 0.10 USD: about
+0.65 USD in all. The service
 itself runs on the existing server within the limits in its compose file.
 
 ### Install on the running server (once, while flat, after the apply)
@@ -295,6 +298,22 @@ service's own port on another loopback address, which `curl` cannot try). Then C
 command and `systemctl daemon-reload; systemctl restart caddy` in place of the reload (a new
 environment file needs a restart: a second without HTTPS). Until tickr-auth runs, `/auth/v1`
 answers 502 and nothing else changes.
+
+### Guard alert and uid checks on a server installed before them
+
+`terraform apply` adds the alarm `tickr-bot-auth-guard` (nothing on the server changes). Then,
+with `send()` from the install above, the three changed files, and one check run of the guard:
+```sh
+send tickr-imds-block.service /etc/systemd/system/tickr-imds-block.service 644
+send tickr-auth-firewall /usr/local/bin/tickr-auth-firewall 755
+send tickr-auth-guard.service /etc/systemd/system/tickr-auth-guard.service 644
+ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+  --parameters 'commands=["systemctl daemon-reload","tickr-auth-firewall --check","systemctl start tickr-auth-guard.service && echo guard-ok"]' \
+  --query Command.CommandId --output text)
+sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
+```
+The output must show `rules for uid … in place` and `guard-ok`. `tickr-imds-block` keeps its
+rules from boot; the new unit file takes effect at the next boot.
 
 ### Start tickr-auth (after the owner's yes on its rollout)
 
