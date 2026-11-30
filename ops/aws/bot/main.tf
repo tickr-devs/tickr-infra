@@ -143,7 +143,7 @@ data "aws_iam_policy_document" "bot" {
     actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
     resources = ["*"]
   }
-  # The off-server heartbeat (a later change) writes one metric namespace only.
+  # The off-server heartbeat and tickr-auth's guard alert write one metric namespace only.
   statement {
     sid       = "Heartbeat"
     actions   = ["cloudwatch:PutMetricData"]
@@ -457,6 +457,27 @@ resource "aws_cloudwatch_metric_alarm" "heartbeat" {
   threshold           = 1
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alarms.arn]
+  ok_actions          = [aws_sns_topic.alarms.arn]
+}
+
+# --- tickr-auth guard -----------------------------------------------------------------------
+
+# files/tickr-auth-firewall --guard sends one point whenever it finds tickr-auth's firewall rules
+# or settings not in place and stops tickr-auth (every minute while that lasts, and when
+# tickr-auth-firewall.service fails at boot). Any point mails the owner; minutes without one count
+# as fine, so the alarm returns to OK, and mails again, a minute after the rules are back.
+resource "aws_cloudwatch_metric_alarm" "auth_guard" {
+  alarm_name          = "tickr-bot-auth-guard"
+  alarm_description   = "Bot server: tickr-auth's firewall rules were not in place, so tickr-auth was stopped (sign-ins through api.tickr.bot/auth/v1 fail until it is fixed and started again)"
+  namespace           = "Tickr/Bot"
+  metric_name         = "AuthGuardStopped"
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alarms.arn]
   ok_actions          = [aws_sns_topic.alarms.arn]
 }
