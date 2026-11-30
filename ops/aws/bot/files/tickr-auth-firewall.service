@@ -1,0 +1,15 @@
+# Limits what the tickr-auth account may reach (files/tickr-auth-firewall). Docker requires this
+# unit (docker-tickr.conf), so no container starts without the rules.
+[Unit]
+Description=Tickr: tickr-auth may answer its port and reach only the revoke port
+Before=docker.service
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/tickr-auth-firewall
+
+[Install]
+WantedBy=multi-user.target

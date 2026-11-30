@@ -21,7 +21,7 @@ monthly cost at the same time.
 | `aws_security_group.bot` | Port 443 in, nothing else. No SSH: sessions through SSM. |
 | `aws_secretsmanager_secret.bot_env` (`tickr-bot/env`) | The bot's credential variables, filled by the owner. A resource policy denies reading the value to every principal but the server role, account admins included (they can still write it, and change the policy on the record). This guards the API call only: anyone allowed to open an SSM session on the server gets a shell there and can read the value through the server role. CloudTrail records every session, so keep SSM session rights to the owner. |
 | `aws_secretsmanager_secret.bot_apns` (`tickr-bot/apns`) | The Apple push key variables (`TICKR_APNS_KEY_ID`, `TICKR_APNS_TEAM_ID`, `TICKR_APNS_KEY`), with the same read policy. A separate secret because `tickr-bot/env` cannot be read back to add names to it; this one is written whole on its own. `tickr-secrets` merges both and refuses a name present in both; while it has no value the server runs without push. |
-| `aws_iam_role.bot` | SSM sessions, read of those two secrets, one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
+| `aws_iam_role.bot` | SSM sessions, read of those two secrets and `tickr-auth/env` (below), one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
 | Alarms `tickr-bot-system-check`, `tickr-bot-instance-check` | AWS hardware failure: the server is recovered onto new hardware and the owner is mailed. Operating system hung: mail only (a reboot is the owner's call while a position may be open). |
 | Alarm `tickr-bot-cpu-surplus-charged` | Any hour in which CPU above the t3 baseline was billed: the signal to resize on measured load. About 0.10 USD a month (one standard alarm). |
 | Metadata: hop limit 1 and `tickr-imds-block.service` | Only root's host units (secrets, heartbeat, image pull) reach the server role; the bot's containers (host networking, uid `service_uid`) are refused the metadata address. |
@@ -225,6 +225,92 @@ ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScri
 sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
 ```
 `caddy validate` refuses a broken file before it replaces the running one.
+
+## tickr-auth
+
+The account service (tickr-bot `docs/auth.md`, image `tickr-bot:auth-<commit>`, compose project
+`ops/auth/compose.yaml`) on the same server, fenced off from the bot:
+
+| Piece | What it does |
+|---|---|
+| Account `tickr-auth` (`auth_uid`, never `service_uid`) | Runs the container. Not in the docker group, no home, no shell. CI checks the uid against tickr-bot's `TICKR_AUTH_UID` and that it differs from the bot's. |
+| `aws_secretsmanager_secret.auth_env` (`tickr-auth/env`) | Its credential variables (`TICKR_AUTH_GRANT_KEY`, `TICKR_AUTH_DATA_KEY`, `TICKR_AUTH_REVOKE_TOKEN`), same read policy as `tickr-bot/env`. `tickr-auth-secrets.service` (`tickr-secrets auth`) writes them to `/run/tickr-auth/env`, 600, owner `tickr-auth`: the bot's account never holds them and tickr-auth never holds the bot's. |
+| `aws_ebs_volume.auth` (1 GiB gp3, encrypted, `prevent_destroy`) at `/srv/tickr/auth/data` | Its SQLite store ([store] `store_dir`), 0700 `tickr-auth`, on a disk of its own: never mounted into the bot's containers, and a restore of one service never rolls back the other. Snapshotted nightly with the data disk (same tag and policy). |
+| `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot: it may answer on `auth_port` and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route), nothing else: no other loopback port, no instance metadata, no internet. |
+| `docker-tickr.conf` (drop-in for docker.service) | Docker starts only after `tickr-imds-block` and `tickr-auth-firewall` succeeded, and not at all if either fails: no container runs unfenced. |
+| Caddy route `/auth/v1/*` | To `127.0.0.1:auth_port` with the path and Host unchanged, `X-Forwarded-For` set to the TCP client, no `Cookie` passed in and no `Set-Cookie` out. Everything else still goes to the trading API; its revoke route has its own loopback port, which Caddy never forwards to. |
+| `tickr-image-pull auth <commit>` | Pulls `auth-<commit>` and marks it `release-auth-<commit>`, kept like the bot's releases. |
+
+The snapshots are crash-consistent, which is enough for this store: SQLite in WAL mode with
+`synchronous = FULL` keeps every committed transaction across a power cut, and the store is one
+file on one disk. Restore check (once after the first night, then after any change to the store's
+format): create a volume from the newest `tickr-auth-data` snapshot in the server's zone, attach
+it to the server, mount it read-only on `/mnt/auth-restore`, run
+`python3 -c "import sqlite3; print(sqlite3.connect('file:/mnt/auth-restore/auth.sqlite3?mode=ro', uri=True).execute('PRAGMA integrity_check').fetchone())"`,
+expect `('ok',)`, unmount, detach and delete that volume (cents, minutes).
+
+Monthly cost: the secret 0.40 USD, the disk 0.08 USD, its snapshots under 0.01 USD (a store of a
+few MB), the extra images in the registry under 0.05 USD: about 0.55 USD in all. The service
+itself runs on the existing server within the limits in its compose file.
+
+### Install on the running server (once, while flat, after the apply)
+
+The apply creates the secret, the disk and its attachment and lets the server role read the
+secret; it never touches the running server. Then the host files go over through SSM, each
+checked against the Mac's sha256, and `tickr-auth-setup` prepares the host (it never starts
+tickr-auth, never touches the bot's containers and does not restart Docker; the drop-in takes
+effect at the next boot):
+```sh
+cd ~/Development/tickr-infra/ops/aws/bot && export AWS_PROFILE=tickr
+IID=$(terraform output -raw instance_id)
+send() {  # $1 file in files/, $2 path on the server, $3 mode
+  B=$(base64 < "files/$1" | tr -d '\n'); H=$(shasum -a 256 "files/$1" | cut -d' ' -f1)
+  ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+    --parameters "commands=[\"set -e\",\"install -d $(dirname "$2")\",\"echo $B | base64 -d > $2.new\",\"echo '$H  $2.new' | sha256sum -c\",\"chmod $3 $2.new\",\"mv $2.new $2\",\"echo installed $2\"]" \
+    --query Command.CommandId --output text)
+  sleep 5; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
+}
+send tickr-secrets /usr/local/bin/tickr-secrets 755
+send tickr-image-pull /usr/local/bin/tickr-image-pull 755
+send tickr-auth-setup /usr/local/bin/tickr-auth-setup 755
+send tickr-auth-firewall /usr/local/bin/tickr-auth-firewall 755
+send tickr-auth-firewall.service /etc/systemd/system/tickr-auth-firewall.service 644
+send tickr-auth-secrets.service /etc/systemd/system/tickr-auth-secrets.service 644
+send docker-tickr.conf /etc/systemd/system/docker.service.d/tickr.conf 644
+ARGS="$(terraform output -raw auth_uid) $(terraform output -raw auth_port) $(terraform output -raw auth_revoke_port) $(terraform output -raw auth_volume_id)"
+ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+  --parameters "commands=[\"/usr/local/bin/tickr-auth-setup $ARGS\",\"iptables -S TICKR-AUTH-OUT\",\"sudo -u tickr-auth curl -s -m 3 http://169.254.169.254/ || echo metadata-blocked\",\"set -a; . /srv/tickr/etc/ports.env; set +a; sudo -u tickr-auth curl -s -m 3 http://127.0.0.1:\$TICKR_API_PORT/ || echo api-blocked\"]" \
+  --query Command.CommandId --output text)
+sleep 15; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
+```
+The output must end with `tickr-auth-setup: done`, show the chain's three rules, and print
+`metadata-blocked` and `api-blocked`. Then Caddy, whose drop-in now reads `auth.env`: send
+`caddy-tickr.conf` to `/etc/systemd/system/caddy.service.d/tickr.conf`, then the Caddyfile as in
+"Caddyfile on the running server", with `. /srv/tickr/etc/auth.env;` added to its validate
+command and `systemctl daemon-reload; systemctl restart caddy` in place of the reload (a new
+environment file needs a restart: a second without HTTPS). Until tickr-auth runs, `/auth/v1`
+answers 502 and nothing else changes.
+
+### Start tickr-auth (after the owner's yes on its rollout)
+
+Fill `tickr-auth/env` from a file that never enters the repo, as for the bot (tickr-bot
+`docs/auth.md` names each variable and how to make it), then in an SSM session, with the full
+commit of main whose image CI pushed:
+```sh
+C=<40-character commit>
+sudo systemctl restart tickr-auth-secrets
+sudo tickr-image-pull auth "$C"
+. /srv/tickr/etc/registry.env
+IMAGE="$TICKR_IMAGE_REPOSITORY:auth-$C"
+sudo docker run --rm --entrypoint cat "$IMAGE" /app/config/auth.toml | sudo tee /srv/tickr/auth/etc/auth.toml >/dev/null
+curl -fsSL "https://raw.githubusercontent.com/tickr-devs/tickr-bot/$C/ops/auth/compose.yaml" | sudo tee /srv/tickr/auth/etc/compose.yaml >/dev/null
+sudo env TICKR_AUTH_IMAGE="$IMAGE" TICKR_AUTH_UID="$(id -u tickr-auth)" \
+  TICKR_AUTH_CONFIG_HOST=/srv/tickr/auth/etc/auth.toml TICKR_AUTH_ENV_HOST=/run/tickr-auth/env \
+  TICKR_AUTH_DATA_HOST=/srv/tickr/auth/data \
+  docker compose -f /srv/tickr/auth/etc/compose.yaml up -d
+```
+`docker compose -p tickr-auth stop` stops it; the bot, its API and position protection never
+depend on it.
 
 ## Release image
 

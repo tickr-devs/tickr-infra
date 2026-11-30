@@ -61,6 +61,12 @@ put /etc/caddy/Caddyfile '${files["Caddyfile"]}' 644
 install -d /etc/systemd/system/caddy.service.d
 put /etc/systemd/system/caddy.service.d/tickr.conf '${files["caddy-tickr.conf"]}' 644
 put /etc/systemd/system/tickr-imds-block.service '${files["tickr-imds-block.service"]}' 644
+put /usr/local/bin/tickr-auth-setup '${files["tickr-auth-setup"]}' 755
+put /usr/local/bin/tickr-auth-firewall '${files["tickr-auth-firewall"]}' 755
+put /etc/systemd/system/tickr-auth-firewall.service '${files["tickr-auth-firewall.service"]}' 644
+put /etc/systemd/system/tickr-auth-secrets.service '${files["tickr-auth-secrets.service"]}' 644
+install -d /etc/systemd/system/docker.service.d
+put /etc/systemd/system/docker.service.d/tickr.conf '${files["docker-tickr.conf"]}' 644
 # The service account's uid, for tickr-imds-block.service (not a secret).
 echo "TICKR_SERVICE_UID=${service_uid}" > /srv/tickr/etc/uid.env
 chmod 644 /srv/tickr/etc/uid.env
@@ -75,6 +81,14 @@ chmod 644 /srv/tickr/etc/registry.env
 
 systemctl daemon-reload
 systemctl enable --now tickr-imds-block.service
+# tickr-auth's account, disk, uid and ports file, firewall and secret unit (files/tickr-auth-setup).
+/usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id}
+# Docker started at install, before its drop-in and both fences existed. On a first boot no
+# container runs yet, so restart it under the drop-in; a rerun of this script on a running server
+# leaves the bot's containers alone (the drop-in takes effect at the next boot).
+if [ -z "$(docker ps -q)" ]; then
+  systemctl restart docker.service
+fi
 # The heartbeat needs /srv/tickr/etc/ports.env, written by the first deploy (render-systemd);
 # until then it fails and the heartbeat alarm stays on, as it should. It runs on the host,
 # not in a container, so it reaches the instance role with the metadata hop limit of 1.

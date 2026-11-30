@@ -3,6 +3,8 @@
 # port 443, the only open port. TICKR_DOMAIN comes from /srv/tickr/etc/domain.env (Terraform
 # variable bot_domain) and TICKR_API_REMOTE_PORT from /srv/tickr/etc/ports.env (rendered from
 # config/bot.toml [api] remote_port). The domain must also be in the API's remote_hosts_file.
+# TICKR_AUTH_PORT comes from /srv/tickr/etc/auth.env (Terraform variable auth_port, equal to
+# tickr-bot config/auth.toml [server] listen_port).
 {
 	auto_https disable_redirects
 }
@@ -11,9 +13,28 @@
 	# Browsers that saw it use only HTTPS for this host for a year. No
 	# includeSubDomains or preload: tickr.bot's own header already covers its subdomains.
 	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy 127.0.0.1:{$TICKR_API_REMOTE_PORT} {
-		# The API's failed-token limit counts by the last X-Forwarded-For entry when the peer is
-		# 127.0.0.1: set it to the TCP client explicitly, never from what the client sent.
-		header_up X-Forwarded-For {remote_host}
+
+	# tickr-auth: the account service (tickr-bot docs/auth.md). The path goes on unchanged, with
+	# its /auth/v1 prefix ([server] path_prefix), and so does the Host header, which the service
+	# checks against [server] hosts. Its ceremonies use no cookie, so none is passed either way:
+	# a cookie the browser holds for this host never reaches it, and it can set none.
+	handle /auth/v1/* {
+		reverse_proxy 127.0.0.1:{$TICKR_AUTH_PORT} {
+			# The service counts failures by the last X-Forwarded-For entry when the peer is its
+			# [server] trusted_proxy (127.0.0.1): set it to the TCP client, never what the client sent.
+			header_up X-Forwarded-For {remote_host}
+			header_up -Cookie
+			header_down -Set-Cookie
+		}
+	}
+
+	# Everything else goes to the trading API's remote port. Its internal routes (the revoke
+	# route) listen on their own loopback port, which Caddy never forwards to.
+	handle {
+		reverse_proxy 127.0.0.1:{$TICKR_API_REMOTE_PORT} {
+			# The API's failed-token limit counts by the last X-Forwarded-For entry when the peer is
+			# 127.0.0.1: set it to the TCP client explicitly, never from what the client sent.
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 }

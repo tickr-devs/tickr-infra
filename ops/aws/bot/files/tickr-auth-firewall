@@ -1,0 +1,42 @@
+#!/bin/bash
+# What the tickr-auth account (its container's uid, host networking) may send, as one iptables
+# chain applied atomically (iptables-restore), for IPv4 and IPv6:
+#   - answers from its own listening port (Caddy's connections to /auth/v1),
+#   - connections to the trading API's revoke port on 127.0.0.1,
+#   - nothing else: no other loopback port (the trading API, Docker, local resolvers), no
+#     instance metadata (the server role), no internet.
+# Re-applied at every boot by tickr-auth-firewall.service before Docker starts; docker.service
+# requires it, so a failure here keeps every container stopped instead of running tickr-auth
+# unfenced. Ports and uid come from /srv/tickr/etc/auth.env (written at first boot).
+set -euo pipefail
+
+env=/srv/tickr/etc/auth.env
+[ -r "$env" ] || { echo "tickr-auth-firewall: $env is missing" >&2; exit 1; }
+# Read each value, never source the file.
+value() { sed -n "s/^$1=\([0-9]*\)$/\1/p" "$env"; }
+uid=$(value TICKR_AUTH_UID)
+port=$(value TICKR_AUTH_PORT)
+revoke=$(value TICKR_AUTH_REVOKE_PORT)
+for name in uid port revoke; do
+  [ -n "${!name}" ] || { echo "tickr-auth-firewall: $env lacks a number for $name" >&2; exit 1; }
+done
+
+chain=TICKR-AUTH-OUT
+apply() {  # $1 = iptables or ip6tables, $2 = loopback address
+  # Declaring the chain in the restore input empties it; the new rules replace the old ones in
+  # one commit, so there is no moment without them.
+  "$1-restore" --noflush <<RULES
+*filter
+:$chain - [0:0]
+-A $chain -o lo -p tcp --sport $port -j ACCEPT
+-A $chain -o lo -d $2 -p tcp --dport $revoke -j ACCEPT
+-A $chain -j REJECT
+COMMIT
+RULES
+  "$1" -C OUTPUT -m owner --uid-owner "$uid" -j "$chain" 2>/dev/null \
+    || "$1" -I OUTPUT 1 -m owner --uid-owner "$uid" -j "$chain"
+}
+apply iptables 127.0.0.1
+# The trading API's revoke route binds IPv4 loopback only; ::1 keeps the chain's shape.
+apply ip6tables ::1
+echo "tickr-auth-firewall: uid $uid limited to port $port answers and revoke port $revoke"

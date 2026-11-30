@@ -17,7 +17,8 @@ locals {
   subnet_id = coalesce(var.subnet_id, sort(data.aws_subnets.default.ids)[0])
   runtime_files = ["tickr-secrets", "tickr-secrets.service", "tickr-heartbeat",
     "tickr-heartbeat.service", "tickr-heartbeat.timer", "Caddyfile", "caddy-tickr.conf",
-  "tickr-image-pull", "tickr-imds-block.service"]
+    "tickr-image-pull", "tickr-imds-block.service", "tickr-auth-secrets.service",
+  "tickr-auth-setup", "tickr-auth-firewall", "tickr-auth-firewall.service", "docker-tickr.conf"]
 }
 
 data "aws_vpc" "default" {
@@ -90,6 +91,20 @@ resource "aws_secretsmanager_secret_policy" "bot_apns" {
   policy     = data.aws_iam_policy_document.bot_env.json
 }
 
+# tickr-auth's credential variables (its grant signing key, data key, revoke token) as one JSON
+# object {"NAME": "value"}: a secret of its own, written into /run/tickr-auth/env for the
+# tickr-auth account only, so the bot's account never holds them. Created empty and filled by the
+# owner (README, tickr-auth); same read policy as tickr-bot/env.
+resource "aws_secretsmanager_secret" "auth_env" {
+  name        = "tickr-auth/env"
+  description = "tickr-auth credential variables, JSON object of NAME to value; read only by the bot server role"
+}
+
+resource "aws_secretsmanager_secret_policy" "auth_env" {
+  secret_arn = aws_secretsmanager_secret.auth_env.arn
+  policy     = data.aws_iam_policy_document.bot_env.json
+}
+
 # --- Machine role ---------------------------------------------------------------------------
 
 data "aws_iam_policy_document" "ec2_assume" {
@@ -115,9 +130,10 @@ resource "aws_iam_role_policy_attachment" "ssm" {
 
 data "aws_iam_policy_document" "bot" {
   statement {
-    sid       = "ReadOwnSecret"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.bot_env.arn, aws_secretsmanager_secret.bot_apns.arn]
+    sid     = "ReadOwnSecret"
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.bot_env.arn, aws_secretsmanager_secret.bot_apns.arn,
+    aws_secretsmanager_secret.auth_env.arn]
   }
   # The managed SSM policy allows reading any parameter; the server needs none.
   statement {
@@ -207,6 +223,32 @@ resource "aws_ebs_volume" "data" {
   }
 }
 
+# tickr-auth's store on a disk of its own: encrypted, kept on every apply, snapshotted nightly
+# with the data disk (same tag), and never mounted into the bot's containers. Its own disk, not a
+# folder on the data disk, so a restore of one service never rolls back the other.
+resource "aws_ebs_volume" "auth" {
+  availability_zone = data.aws_subnet.bot.availability_zone
+  size              = var.auth_disk_gb
+  type              = "gp3"
+  encrypted         = true
+  tags = {
+    Name           = "tickr-auth-data"
+    "tickr:role"   = local.role_tag
+    "tickr:backup" = "nightly"
+  }
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_volume_attachment" "auth" {
+  device_name = "/dev/sdg"
+  volume_id   = aws_ebs_volume.auth.id
+  instance_id = aws_instance.bot.id
+  # Detaching under a running store risks it: stop tickr-auth first, never force.
+  stop_instance_before_detaching = true
+}
+
 resource "aws_instance" "bot" {
   ami                    = data.aws_ssm_parameter.ubuntu.value
   instance_type          = var.instance_type
@@ -250,6 +292,10 @@ resource "aws_instance" "bot" {
     region           = var.region
     image_repository = aws_ecr_repository.bot.repository_url
     service_uid      = var.service_uid
+    auth_uid         = var.auth_uid
+    auth_port        = var.auth_port
+    auth_revoke_port = var.auth_revoke_port
+    auth_volume_id   = aws_ebs_volume.auth.id
     # Runtime files (files/), passed as base64 so the template never interprets their text.
     files = { for name in local.runtime_files : name => filebase64("${path.module}/files/${name}") }
   }))
