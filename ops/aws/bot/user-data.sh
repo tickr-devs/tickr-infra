@@ -72,6 +72,11 @@ put /etc/systemd/system/docker.service.d/tickr.conf '${files["docker-tickr.conf"
 # The service account's uid, for tickr-imds-block.service (not a secret).
 echo "TICKR_SERVICE_UID=${service_uid}" > /srv/tickr/etc/uid.env
 chmod 644 /srv/tickr/etc/uid.env
+# tickr-auth's uid and ports (not secrets), for tickr-imds-block, its firewall and Caddy; written
+# again, with the same values, by tickr-auth-setup.
+printf 'TICKR_AUTH_UID=%s\nTICKR_AUTH_PORT=%s\nTICKR_AUTH_REVOKE_PORT=%s\n' \
+  ${auth_uid} ${auth_port} ${auth_revoke_port} > /srv/tickr/etc/auth.env
+chmod 644 /srv/tickr/etc/auth.env
 echo "TICKR_DOMAIN=${bot_domain}" > /srv/tickr/etc/domain.env
 chmod 644 /srv/tickr/etc/domain.env
 # Region for the AWS CLI in tickr-secrets and tickr-heartbeat, so it never depends on a lookup.
@@ -84,7 +89,9 @@ chmod 644 /srv/tickr/etc/registry.env
 systemctl daemon-reload
 systemctl enable --now tickr-imds-block.service
 # tickr-auth's account, disk, uid and ports file, firewall and secret unit (files/tickr-auth-setup).
-/usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id}
+# A failure here must not stop the bot's own setup below: tickr-auth simply stays unprepared.
+/usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id} \
+  || echo "tickr-auth-setup failed: tickr-auth stays off; rerun it through SSM (README)"
 # Docker started at install, before its drop-in and both fences existed. On a first boot no
 # container runs yet, so restart it under the drop-in; a rerun of this script on a running server
 # leaves the bot's containers alone (the drop-in takes effect at the next boot).

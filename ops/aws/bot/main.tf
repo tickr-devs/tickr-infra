@@ -246,7 +246,8 @@ resource "aws_volume_attachment" "auth" {
   device_name = "/dev/sdg"
   volume_id   = aws_ebs_volume.auth.id
   instance_id = aws_instance.bot.id
-  # Detaching under a running store risks it: stop tickr-auth first, never force.
+  # Detaching under a running store risks it, never forced. Removing this attachment stops the
+  # whole bot server first (stop_instance_before_detaching), so it is done only while flat.
   stop_instance_before_detaching = true
 }
 

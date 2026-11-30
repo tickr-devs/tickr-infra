@@ -24,7 +24,7 @@ monthly cost at the same time.
 | `aws_iam_role.bot` | SSM sessions, read of those two secrets and `tickr-auth/env` (below), one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
 | Alarms `tickr-bot-system-check`, `tickr-bot-instance-check` | AWS hardware failure: the server is recovered onto new hardware and the owner is mailed. Operating system hung: mail only (a reboot is the owner's call while a position may be open). |
 | Alarm `tickr-bot-cpu-surplus-charged` | Any hour in which CPU above the t3 baseline was billed: the signal to resize on measured load. About 0.10 USD a month (one standard alarm). |
-| Metadata: hop limit 1 and `tickr-imds-block.service` | Only root's host units (secrets, heartbeat, image pull) reach the server role; the bot's containers (host networking, uid `service_uid`) are refused the metadata address. |
+| Metadata: hop limit 1 and `tickr-imds-block.service` | Only root's host units (secrets, heartbeat, image pull) reach the server role; the containers' accounts (host networking, uids `service_uid` and `auth_uid`) are refused the metadata address. |
 
 The training stack stays separate: the research user's rights cover only machines tagged
 `tickr:role=training`, and the training machine role is denied every secret except Massive's.
@@ -236,7 +236,7 @@ The account service (tickr-bot `docs/auth.md`, image `tickr-bot:auth-<commit>`, 
 | Account `tickr-auth` (`auth_uid`, never `service_uid`) | Runs the container. Not in the docker group, no home, no shell. CI checks the uid against tickr-bot's `TICKR_AUTH_UID` and that it differs from the bot's. |
 | `aws_secretsmanager_secret.auth_env` (`tickr-auth/env`) | Its credential variables (`TICKR_AUTH_GRANT_KEY`, `TICKR_AUTH_DATA_KEY`, `TICKR_AUTH_REVOKE_TOKEN`), same read policy as `tickr-bot/env`. The server role reads both secrets, so the separation on the server is the host account and the file mode, not IAM. `tickr-auth-secrets.service` (`tickr-secrets auth`) writes them to `/run/tickr-auth/env`, 600, owner `tickr-auth`: the bot's account never holds them and tickr-auth never holds the bot's. |
 | `aws_ebs_volume.auth` (1 GiB gp3, encrypted, `prevent_destroy`) at `/srv/tickr/auth/data` | Its SQLite store ([store] `store_dir`), 0700 `tickr-auth`, on a disk of its own: never mounted into the bot's containers, and a restore of one service never rolls back the other. Snapshotted nightly with the data disk (same tag and policy). |
-| `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot: it may answer on `auth_port` and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route), nothing else: no other loopback port, no instance metadata, no internet. |
+| `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot after `tickr-imds-block`: it may answer on `auth_port` (packets from that port that open no connection) and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route), nothing else: no other loopback port, no instance metadata, no internet. Only refusing rules may precede its jump in OUTPUT; the apply moves a misplaced jump first. Metadata is also refused to the uid by `tickr-imds-block`, which Docker requires, so the server role stays out of reach when this chain fails. |
 | `docker-tickr.conf` (drop-in for docker.service) | Docker requires `tickr-imds-block` (no container starts without it) and waits for `tickr-auth-firewall` without requiring it: a failed or restarted auth firewall never stops Docker or the bot. Its failure starts `tickr-auth-guard.service` (`OnFailure=`), which stops tickr-auth's containers only. |
 | `tickr-auth-guard.timer` | Every minute `tickr-auth-firewall --guard` compares the rules with what they must be (chain exact, jump first in OUTPUT) and stops tickr-auth's containers if they differ, so a flush or reload while it runs stops it within a minute. The start below runs the same check first. |
 | Caddy route `/auth/v1/*` | To `127.0.0.1:auth_port` with the path and Host unchanged, `X-Forwarded-For` set to the TCP client, no `Cookie` passed in and no `Set-Cookie` out. Everything else still goes to the trading API; its revoke route has its own loopback port, which Caddy never forwards to. |
@@ -273,6 +273,7 @@ send() {  # $1 file in files/, $2 path on the server, $3 mode
 }
 send tickr-secrets /usr/local/bin/tickr-secrets 755
 send tickr-image-pull /usr/local/bin/tickr-image-pull 755
+send tickr-imds-block.service /etc/systemd/system/tickr-imds-block.service 644
 send tickr-auth-setup /usr/local/bin/tickr-auth-setup 755
 send tickr-auth-firewall /usr/local/bin/tickr-auth-firewall 755
 send tickr-auth-firewall.service /etc/systemd/system/tickr-auth-firewall.service 644
@@ -282,12 +283,13 @@ send tickr-auth-guard.timer /etc/systemd/system/tickr-auth-guard.timer 644
 send docker-tickr.conf /etc/systemd/system/docker.service.d/tickr.conf 644
 ARGS="$(terraform output -raw auth_uid) $(terraform output -raw auth_port) $(terraform output -raw auth_revoke_port) $(terraform output -raw auth_volume_id)"
 ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
-  --parameters "commands=[\"/usr/local/bin/tickr-auth-setup $ARGS\",\"iptables -S TICKR-AUTH-OUT\",\"sudo -u tickr-auth curl -s -m 3 http://169.254.169.254/ || echo metadata-blocked\",\"set -a; . /srv/tickr/etc/ports.env; set +a; sudo -u tickr-auth curl -s -m 3 http://127.0.0.1:\$TICKR_API_PORT/ || echo api-blocked\"]" \
+  --parameters "commands=[\"/usr/local/bin/tickr-auth-setup $ARGS\",\"iptables -S TICKR-AUTH-OUT\",\"sudo -u tickr-auth curl -s -m 3 http://169.254.169.254/ || echo metadata-blocked\",\"set -a; . /srv/tickr/etc/ports.env; set +a; sudo -u tickr-auth curl -s -m 3 http://127.0.0.1:\$TICKR_API_PORT/ || echo api-blocked\",\"set -a; . /srv/tickr/etc/ports.env; . /srv/tickr/etc/auth.env; set +a; sudo -u tickr-auth python3 -I -c 'import socket,sys; s=socket.socket(); s.settimeout(3); s.bind((\\\"127.0.0.2\\\", int(sys.argv[1]))); s.connect((\\\"127.0.0.1\\\", int(sys.argv[2])))' \$TICKR_AUTH_PORT \$TICKR_API_PORT 2>/dev/null || echo api-blocked-from-auth-port\"]" \
   --query Command.CommandId --output text)
 sleep 15; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
 ```
 The output must end with `tickr-auth-setup: done`, show the chain's three rules, and print
-`metadata-blocked` and `api-blocked`. Then Caddy, whose drop-in now reads `auth.env`: send
+`metadata-blocked`, `api-blocked` and `api-blocked-from-auth-port` (a connection from the
+service's own port on another loopback address, which `curl` cannot try). Then Caddy, whose drop-in now reads `auth.env`: send
 `caddy-tickr.conf` to `/etc/systemd/system/caddy.service.d/tickr.conf`, then the Caddyfile as in
 "Caddyfile on the running server", with `. /srv/tickr/etc/auth.env;` added to its validate
 command and `systemctl daemon-reload; systemctl restart caddy` in place of the reload (a new

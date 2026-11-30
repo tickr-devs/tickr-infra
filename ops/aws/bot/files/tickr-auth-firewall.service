@@ -4,7 +4,7 @@
 [Unit]
 Description=Tickr: tickr-auth may answer its port and reach only the revoke port
 Before=docker.service
-After=network-pre.target
+After=network-pre.target tickr-imds-block.service
 Wants=network-pre.target
 OnFailure=tickr-auth-guard.service
 
