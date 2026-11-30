@@ -8,6 +8,7 @@ After=docker.service tickr-auth-firewall.service
 
 [Service]
 Type=oneshot
-# Region for the alert point (aws cloudwatch put-metric-data).
-EnvironmentFile=/srv/tickr/etc/aws.env
+# Region for the alert point (aws cloudwatch put-metric-data). Optional ("-"): the stop never
+# depends on the alert's settings; without the file only the alert fails.
+EnvironmentFile=-/srv/tickr/etc/aws.env
 ExecStart=/usr/local/bin/tickr-auth-firewall --guard

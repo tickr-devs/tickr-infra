@@ -40,8 +40,9 @@ guard_stop() {
   else
     echo "tickr-auth-firewall: rules not in place, and stopping tickr-auth failed" >&2
   fi
-  aws cloudwatch put-metric-data --namespace Tickr/Bot --metric-name AuthGuardStopped --value 1 \
-    || echo "tickr-auth-firewall: the alert point could not be sent" >&2
+  # At most 30 seconds, so a stalled network never holds the guard past its next minute.
+  timeout 30 aws cloudwatch put-metric-data --namespace Tickr/Bot --metric-name AuthGuardStopped \
+    --value 1 || echo "tickr-auth-firewall: the alert point could not be sent" >&2
   exit 1
 }
 fail() {  # $1 = why; in guard mode the containers are stopped too
