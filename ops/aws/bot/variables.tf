@@ -102,3 +102,31 @@ variable "releases_kept" {
   type        = number
   default     = 20
 }
+
+variable "auth_uid" {
+  description = "uid and gid of the server's tickr-auth account, which runs the tickr-auth container. Must equal TICKR_AUTH_UID in tickr-bot .github/workflows/server-image.yml (checked by this repo's CI) and differ from service_uid, so neither service can read the other's env file or data. Read by user-data.sh and files/tickr-auth-firewall."
+  type        = number
+  default     = 1501
+  validation {
+    condition     = var.auth_uid != var.service_uid
+    error_message = "auth_uid must differ from service_uid."
+  }
+}
+
+variable "auth_port" {
+  description = "Loopback TCP port tickr-auth listens on. Must equal tickr-bot config/auth.toml [server] listen_port (checked by this repo's CI). Read by Caddy (the /auth/v1 route) and files/tickr-auth-firewall."
+  type        = number
+  default     = 8770
+}
+
+variable "auth_revoke_port" {
+  description = "Loopback TCP port of the trading API's revoke route, the only port tickr-auth may connect to. Must equal the port in tickr-bot config/auth.toml [revoke] url (checked by this repo's CI). Read by files/tickr-auth-firewall."
+  type        = number
+  default     = 8771
+}
+
+variable "auth_disk_gb" {
+  description = "Size of tickr-auth's own encrypted data disk, GiB (its SQLite store: accounts, passkeys, sessions; kilobytes to a few MB). 1 is gp3's minimum, about 0.08 USD a month."
+  type        = number
+  default     = 1
+}

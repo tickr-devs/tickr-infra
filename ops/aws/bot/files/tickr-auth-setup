@@ -1,0 +1,74 @@
+#!/bin/bash
+# Prepares the host for tickr-auth (tickr-bot ops/auth/compose.yaml); run as root, safe to rerun.
+#   tickr-auth-setup <auth uid> <auth port> <revoke port> <auth volume id>
+# Run by the first-boot script, and once through SSM on a server that predates it (README,
+# "tickr-auth"). Never starts tickr-auth itself and never touches the bot, its containers or Docker.
+#   - account tickr-auth with its own uid and gid: not in the docker group, no home, no shell;
+#   - /srv/tickr/etc/auth.env: the uid and ports (not secrets) for the firewall and Caddy;
+#   - the metadata refusal for that uid (the rule tickr-imds-block.service adds at boot);
+#   - its own encrypted disk at /srv/tickr/auth/data (0700, tickr-auth), formatted only when it
+#     holds no filesystem yet; /srv/tickr/auth/etc (root's) for auth.toml and compose.yaml;
+#   - tickr-auth-firewall.service and tickr-auth-guard.timer enabled and started,
+#     tickr-auth-secrets.service enabled.
+set -euo pipefail
+
+if [ "$#" -ne 4 ]; then
+  echo "tickr-auth-setup: give the auth uid, auth port, revoke port and auth volume id" >&2
+  exit 2
+fi
+uid=$1 port=$2 revoke=$3 volume=$4
+for n in "$uid" "$port" "$revoke"; do
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo "tickr-auth-setup: $n is not a number" >&2; exit 2; }
+done
+[[ "$volume" =~ ^vol-[0-9a-f]+$ ]] || { echo "tickr-auth-setup: $volume is not a volume id" >&2; exit 2; }
+if [ "$uid" = "$(id -u tickr 2>/dev/null)" ]; then
+  echo "tickr-auth-setup: uid $uid is the bot's" >&2
+  exit 2
+fi
+
+getent group tickr-auth >/dev/null || groupadd --gid "$uid" tickr-auth
+id tickr-auth >/dev/null 2>&1 || useradd --uid "$uid" --gid "$uid" --no-create-home \
+  --home-dir /nonexistent --shell /usr/sbin/nologin tickr-auth
+[ "$(id -u tickr-auth)" = "$uid" ] || { echo "tickr-auth-setup: account tickr-auth has another uid" >&2; exit 1; }
+if id -nG tickr-auth | tr ' ' '\n' | grep -qx docker; then
+  echo "tickr-auth-setup: tickr-auth is in the docker group" >&2
+  exit 1
+fi
+
+printf 'TICKR_AUTH_UID=%s\nTICKR_AUTH_PORT=%s\nTICKR_AUTH_REVOKE_PORT=%s\n' "$uid" "$port" "$revoke" \
+  > /srv/tickr/etc/auth.env
+chmod 644 /srv/tickr/etc/auth.env
+# Instance metadata refused to this uid now, as tickr-imds-block.service does at every boot (that
+# unit is not restarted here: Docker requires it, so a restart would restart every container).
+iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$uid" -j REJECT 2>/dev/null \
+  || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner "$uid" -j REJECT
+
+install -d -m 755 -o root -g root /srv/tickr/auth /srv/tickr/auth/etc
+dev=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume//-/}
+for _ in $(seq 1 60); do [ -e "$dev" ] && break; sleep 5; done
+[ -e "$dev" ] || { echo "tickr-auth-setup: disk $volume not attached" >&2; exit 1; }
+# Formatted only when blkid finds no filesystem at all (exit 2); any other failure refuses.
+set +e
+blkid "$dev" >/dev/null
+found=$?
+set -e
+case $found in
+  0) ;;
+  2) mkfs.ext4 -q -L tickr-auth "$dev" ;;
+  *) echo "tickr-auth-setup: blkid failed on $dev ($found); not formatting" >&2; exit 1 ;;
+esac
+fs=$(blkid -s UUID -o value "$dev")
+install -d -m 755 /srv/tickr/auth/data
+grep -q "^UUID=$fs " /etc/fstab || echo "UUID=$fs /srv/tickr/auth/data ext4 defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q /srv/tickr/auth/data || mount /srv/tickr/auth/data
+chown tickr-auth:tickr-auth /srv/tickr/auth/data
+chmod 700 /srv/tickr/auth/data
+
+systemctl daemon-reload
+systemctl enable --now tickr-auth-firewall.service
+tickr-auth-firewall --check
+systemctl enable --now tickr-auth-guard.timer
+# Empty until the owner fills tickr-auth/env: a failure here is noted, never fatal.
+systemctl enable tickr-auth-secrets.service
+systemctl start tickr-auth-secrets.service || echo "tickr-auth-secrets: secret not filled yet"
+echo "tickr-auth-setup: done"

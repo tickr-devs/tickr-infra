@@ -50,7 +50,7 @@ chown tickr:tickr /srv/tickr/data
 chmod 700 /srv/tickr/data
 
 # Runtime files (files/ in the repo).
-put() { echo "$2" | base64 -d > "$1"; chmod "$3" "$1"; }
+put() { echo "$2" | base64 -d | gunzip > "$1"; chmod "$3" "$1"; }
 put /usr/local/bin/tickr-secrets '${files["tickr-secrets"]}' 755
 put /etc/systemd/system/tickr-secrets.service '${files["tickr-secrets.service"]}' 644
 put /usr/local/bin/tickr-heartbeat '${files["tickr-heartbeat"]}' 755
@@ -61,9 +61,22 @@ put /etc/caddy/Caddyfile '${files["Caddyfile"]}' 644
 install -d /etc/systemd/system/caddy.service.d
 put /etc/systemd/system/caddy.service.d/tickr.conf '${files["caddy-tickr.conf"]}' 644
 put /etc/systemd/system/tickr-imds-block.service '${files["tickr-imds-block.service"]}' 644
+put /usr/local/bin/tickr-auth-setup '${files["tickr-auth-setup"]}' 755
+put /usr/local/bin/tickr-auth-firewall '${files["tickr-auth-firewall"]}' 755
+put /etc/systemd/system/tickr-auth-firewall.service '${files["tickr-auth-firewall.service"]}' 644
+put /etc/systemd/system/tickr-auth-guard.service '${files["tickr-auth-guard.service"]}' 644
+put /etc/systemd/system/tickr-auth-guard.timer '${files["tickr-auth-guard.timer"]}' 644
+put /etc/systemd/system/tickr-auth-secrets.service '${files["tickr-auth-secrets.service"]}' 644
+install -d /etc/systemd/system/docker.service.d
+put /etc/systemd/system/docker.service.d/tickr.conf '${files["docker-tickr.conf"]}' 644
 # The service account's uid, for tickr-imds-block.service (not a secret).
 echo "TICKR_SERVICE_UID=${service_uid}" > /srv/tickr/etc/uid.env
 chmod 644 /srv/tickr/etc/uid.env
+# tickr-auth's uid and ports (not secrets), for tickr-imds-block, its firewall and Caddy; written
+# again, with the same values, by tickr-auth-setup.
+printf 'TICKR_AUTH_UID=%s\nTICKR_AUTH_PORT=%s\nTICKR_AUTH_REVOKE_PORT=%s\n' \
+  ${auth_uid} ${auth_port} ${auth_revoke_port} > /srv/tickr/etc/auth.env
+chmod 644 /srv/tickr/etc/auth.env
 echo "TICKR_DOMAIN=${bot_domain}" > /srv/tickr/etc/domain.env
 chmod 644 /srv/tickr/etc/domain.env
 # Region for the AWS CLI in tickr-secrets and tickr-heartbeat, so it never depends on a lookup.
@@ -75,6 +88,16 @@ chmod 644 /srv/tickr/etc/registry.env
 
 systemctl daemon-reload
 systemctl enable --now tickr-imds-block.service
+# tickr-auth's account, disk, uid and ports file, firewall and secret unit (files/tickr-auth-setup).
+# A failure here must not stop the bot's own setup below: tickr-auth simply stays unprepared.
+/usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id} \
+  || echo "tickr-auth-setup failed: tickr-auth stays off; rerun it through SSM (README)"
+# Docker started at install, before its drop-in and both fences existed. On a first boot no
+# container runs yet, so restart it under the drop-in; a rerun of this script on a running server
+# leaves the bot's containers alone (the drop-in takes effect at the next boot).
+if [ -z "$(docker ps -q)" ]; then
+  systemctl restart docker.service
+fi
 # The heartbeat needs /srv/tickr/etc/ports.env, written by the first deploy (render-systemd);
 # until then it fails and the heartbeat alarm stays on, as it should. It runs on the host,
 # not in a container, so it reaches the instance role with the metadata hop limit of 1.

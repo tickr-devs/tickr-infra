@@ -37,3 +37,28 @@ output "data_volume_id" {
   description = "Id of the data disk (aws_ebs_volume.data), checked after a move of the data folder (README)."
   value       = aws_ebs_volume.data.id
 }
+
+output "auth_secret" {
+  description = "Secrets Manager secret the owner fills with tickr-auth's credential variables (README, tickr-auth)."
+  value       = aws_secretsmanager_secret.auth_env.name
+}
+
+output "auth_volume_id" {
+  description = "Id of tickr-auth's data disk (aws_ebs_volume.auth), mounted at /srv/tickr/auth/data."
+  value       = aws_ebs_volume.auth.id
+}
+
+output "auth_uid" {
+  description = "uid of the server's tickr-auth account (variable auth_uid), passed to tickr-auth-setup (README, tickr-auth)."
+  value       = var.auth_uid
+}
+
+output "auth_port" {
+  description = "tickr-auth's loopback port (variable auth_port), passed to tickr-auth-setup."
+  value       = var.auth_port
+}
+
+output "auth_revoke_port" {
+  description = "The trading API's revoke port (variable auth_revoke_port), passed to tickr-auth-setup."
+  value       = var.auth_revoke_port
+}

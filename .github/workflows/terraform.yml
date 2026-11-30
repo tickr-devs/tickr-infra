@@ -45,7 +45,10 @@ jobs:
     # are mode 600). The images are built in the sibling public repos, so their files are read from
     # their main branches: tickr-bot's server-image.yml (TICKR_UID/TICKR_GID) against
     # ops/aws/bot service_uid, tickr-web's web/Dockerfile (USER uid:gid) against ops/aws/web
-    # service_uid. A change of a uid lands in the other repo first, then here.
+    # service_uid. tickr-auth likewise: server-image.yml TICKR_AUTH_UID/GID against auth_uid, and
+    # tickr-bot config/auth.toml's listen port and revoke port against auth_port and
+    # auth_revoke_port (Caddy's route and the firewall rules). A change lands in the other repo
+    # first, then here.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -53,25 +56,52 @@ jobs:
       # Here because this required job runs once per pull request (the other one per stack).
       - name: No chat quotes or decision attributions in tracked files
         run: python3 .github/scripts/check_no_chat.py
-      - name: Compare service_uid with the image users
+      - name: Compare uids and ports with the sibling repos
         run: |
           set -eu
-          default_uid() {
-            python3 - "$1" <<'PY'
+          default_of() {  # $1 file, $2 variable name
+            python3 - "$1" "$2" <<'PY'
           import re, sys
           text = open(sys.argv[1]).read()
-          match = re.search(r'variable "service_uid" \{.*?default\s*=\s*(\d+)', text, re.DOTALL)
+          pattern = r'variable "%s" \{.*?default\s*=\s*(\d+)' % re.escape(sys.argv[2])
+          match = re.search(pattern, text, re.DOTALL)
           print(match.group(1) if match else "")
           PY
           }
+          default_uid() { default_of "$1" service_uid; }
           raw=https://raw.githubusercontent.com/tickr-devs
           curl -fsSL "$raw/tickr-bot/main/.github/workflows/server-image.yml" -o bot-image.yml
           curl -fsSL "$raw/tickr-web/main/web/Dockerfile" -o web-Dockerfile
+          curl -fsSL "$raw/tickr-bot/main/config/auth.toml" -o auth.toml
           bot_uid=$(sed -n 's/^ *TICKR_UID: "\([0-9]*\)"$/\1/p' bot-image.yml)
           bot_gid=$(sed -n 's/^ *TICKR_GID: "\([0-9]*\)"$/\1/p' bot-image.yml)
           web_user=$(sed -n 's/^USER \([0-9]*:[0-9]*\)$/\1/p' web-Dockerfile)
           bot_tf=$(default_uid ops/aws/bot/variables.tf)
           web_tf=$(default_uid ops/aws/web/variables.tf)
           echo "bot: image $bot_uid:$bot_gid, service_uid $bot_tf; web: image $web_user, service_uid $web_tf"
-          test -n "$bot_uid" && test "$bot_uid" = "$bot_gid" && test "$bot_uid" = "$bot_tf"
-          test -n "$web_user" && test "$web_user" = "$web_tf:$web_tf"
+          # A failed test inside an && list does not stop `set -e`, so each check fails explicitly.
+          check() { "$@" || { echo "server-uids: failed: $*" >&2; exit 1; }; }
+          check test -n "$bot_uid"
+          check test "$bot_uid" = "$bot_gid"
+          check test "$bot_uid" = "$bot_tf"
+          check test -n "$web_user"
+          check test "$web_user" = "$web_tf:$web_tf"
+          auth_uid=$(sed -n 's/^ *TICKR_AUTH_UID: "\([0-9]*\)"$/\1/p' bot-image.yml)
+          auth_gid=$(sed -n 's/^ *TICKR_AUTH_GID: "\([0-9]*\)"$/\1/p' bot-image.yml)
+          read -r auth_port revoke_port < <(python3 - auth.toml <<'PY'
+          import sys, tomllib, urllib.parse
+          raw = tomllib.load(open(sys.argv[1], "rb"))
+          print(raw["server"]["listen_port"], urllib.parse.urlsplit(raw["revoke"]["url"]).port)
+          PY
+          )
+          auth_tf=$(default_of ops/aws/bot/variables.tf auth_uid)
+          port_tf=$(default_of ops/aws/bot/variables.tf auth_port)
+          revoke_tf=$(default_of ops/aws/bot/variables.tf auth_revoke_port)
+          echo "auth: image $auth_uid:$auth_gid, auth_uid $auth_tf; ports $auth_port/$revoke_port, tf $port_tf/$revoke_tf"
+          check test -n "$auth_uid"
+          check test "$auth_uid" = "$auth_gid"
+          check test "$auth_uid" = "$auth_tf"
+          check test "$auth_tf" != "$bot_tf"
+          check test -n "$auth_port"
+          check test "$auth_port" = "$port_tf"
+          check test "$revoke_port" = "$revoke_tf"

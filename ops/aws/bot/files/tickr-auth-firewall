@@ -1,0 +1,106 @@
+#!/bin/bash
+# What the tickr-auth account (its container's uid, host networking) may send, as one iptables
+# chain applied atomically (iptables-restore), for IPv4 and IPv6:
+#   - answers from its own listening port (Caddy's connections to /auth/v1): packets from that
+#     port that do not open a connection (! --syn), so the uid cannot use the port as the source
+#     of a new connection from another loopback address,
+#   - connections to the trading API's revoke port on 127.0.0.1,
+#   - nothing else: no other loopback port (the trading API, Docker, local resolvers), no
+#     instance metadata (the server role), no internet.
+# Instance metadata is refused to this uid by tickr-imds-block.service too, which Docker requires,
+# so the server role stays out of reach even when this chain fails.
+# Re-applied at every boot by tickr-auth-firewall.service, after tickr-imds-block and before
+# Docker. Docker wants it but does not require it: a failure here never stops the bot; it starts
+# tickr-auth-guard.service, which stops tickr-auth's containers. Ports and uid come from
+# /srv/tickr/etc/auth.env (written by tickr-auth-setup).
+#   tickr-auth-firewall           apply the rules
+#   tickr-auth-firewall --check   change nothing; exit 1 unless the rules are in place exactly
+#                                 (run before every start of tickr-auth, README)
+#   tickr-auth-firewall --guard   the check, and on failure stop tickr-auth's containers (run every
+#                                 minute by tickr-auth-guard.timer), so rules lost while it runs
+#                                 stop it instead of leaving it unfenced
+set -euo pipefail
+
+mode=apply
+case "${1:-}" in
+  "") ;;
+  --check) mode=check ;;
+  --guard) mode=guard ;;
+  *) echo "tickr-auth-firewall: give no argument, --check or --guard" >&2; exit 2 ;;
+esac
+
+env=/srv/tickr/etc/auth.env
+[ -r "$env" ] || { echo "tickr-auth-firewall: $env is missing" >&2; exit 1; }
+# Read each value, never source the file.
+value() { sed -n "s/^$1=\([0-9]*\)$/\1/p" "$env"; }
+uid=$(value TICKR_AUTH_UID)
+port=$(value TICKR_AUTH_PORT)
+revoke=$(value TICKR_AUTH_REVOKE_PORT)
+for name in uid port revoke; do
+  [ -n "${!name}" ] || { echo "tickr-auth-firewall: $env lacks a number for $name" >&2; exit 1; }
+done
+
+chain=TICKR-AUTH-OUT
+rules() {  # $1 = loopback address: the chain's rules, in iptables -S form
+  echo "-A $chain -o lo -p tcp -m tcp --sport $port ! --tcp-flags FIN,SYN,RST,ACK SYN -j ACCEPT"
+  echo "-A $chain -d $1 -o lo -p tcp -m tcp --dport $revoke -j ACCEPT"
+}
+apply() {  # $1 = iptables or ip6tables, $2 = loopback address
+  # Declaring the chain in the restore input empties it; the new rules replace the old ones in
+  # one commit, so there is no moment without them.
+  { echo "*filter"; echo ":$chain - [0:0]"; rules "$2"; echo "-A $chain -j REJECT"; echo COMMIT; } \
+    | "$1-restore" --noflush
+  # The jump must not follow any rule that could accept the uid's traffic (jump_placed). If it is
+  # missing or misplaced, a new one goes first and only then are the old ones removed (by line
+  # number, highest first), so the uid is never without it.
+  if ! jump_placed "$1"; then
+    local old
+    old=$(jump_lines "$1")
+    "$1" -I OUTPUT 1 -m owner --uid-owner "$uid" -j "$chain"
+    for n in $(echo "$old" | sort -rn); do
+      "$1" -D OUTPUT $((n + 1))
+    done
+  fi
+}
+jump="-A OUTPUT -m owner --uid-owner $uid -j $chain"
+jump_lines() {  # $1 = iptables or ip6tables: OUTPUT rule numbers of the jump, one per line
+  "$1" -S OUTPUT | sed 1d | grep -nxF -- "$jump" | cut -d: -f1 || true
+}
+jump_placed() {  # exactly one jump, and every OUTPUT rule before it refuses (REJECT or DROP)
+  local listed first
+  listed=$("$1" -S OUTPUT | sed 1d)
+  [ "$(jump_lines "$1" | wc -l)" -eq 1 ] || return 1
+  first=$(jump_lines "$1")
+  [ -z "$(echo "$listed" | head -n $((first - 1)) | grep -vE -- '-j (REJECT|DROP)( |$)')" ]
+}
+check() {  # $1 = iptables or ip6tables, $2 = loopback address, $3 = the REJECT rule as listed
+  local want have
+  want=$(echo "-N $chain"; rules "$2"; echo "$3")
+  have=$("$1" -S "$chain" 2>/dev/null) || have=""
+  [ "$have" = "$want" ] || { echo "tickr-auth-firewall: $1 chain $chain is not in place" >&2; exit 1; }
+  # Only refusing rules may come before the jump, so none can accept the uid's traffic first.
+  jump_placed "$1" \
+    || { echo "tickr-auth-firewall: $1 OUTPUT does not send uid $uid to $chain first" >&2; exit 1; }
+}
+# The revoke route binds IPv4 loopback only; ::1 keeps the IPv6 chain's shape.
+checks() {
+  check iptables 127.0.0.1/32 "-A $chain -j REJECT --reject-with icmp-port-unreachable"
+  check ip6tables ::1/128 "-A $chain -j REJECT --reject-with icmp6-port-unreachable"
+}
+if [ "$mode" = check ]; then
+  checks
+  echo "tickr-auth-firewall: rules for uid $uid in place"
+  exit 0
+fi
+if [ "$mode" = guard ]; then
+  # check exits the subshell on a failure; only then are the containers stopped.
+  if ! (checks); then
+    docker ps -q --filter label=com.docker.compose.project=tickr-auth | xargs -r docker stop
+    echo "tickr-auth-firewall: rules missing, tickr-auth stopped" >&2
+    exit 1
+  fi
+  exit 0
+fi
+apply iptables 127.0.0.1
+apply ip6tables ::1
+echo "tickr-auth-firewall: uid $uid limited to port $port answers and revoke port $revoke"

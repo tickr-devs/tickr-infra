@@ -1,0 +1,17 @@
+# Limits what the tickr-auth account may reach (files/tickr-auth-firewall). Docker wants and waits
+# for this unit (docker-tickr.conf) but does not require it: a failure here must never stop the
+# bot. It starts tickr-auth-guard.service instead, which stops tickr-auth's containers.
+[Unit]
+Description=Tickr: tickr-auth may answer its port and reach only the revoke port
+Before=docker.service
+After=network-pre.target tickr-imds-block.service
+Wants=network-pre.target
+OnFailure=tickr-auth-guard.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/tickr-auth-firewall
+
+[Install]
+WantedBy=multi-user.target
