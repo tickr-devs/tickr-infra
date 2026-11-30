@@ -237,7 +237,8 @@ The account service (tickr-bot `docs/auth.md`, image `tickr-bot:auth-<commit>`, 
 | `aws_secretsmanager_secret.auth_env` (`tickr-auth/env`) | Its credential variables (`TICKR_AUTH_GRANT_KEY`, `TICKR_AUTH_DATA_KEY`, `TICKR_AUTH_REVOKE_TOKEN`), same read policy as `tickr-bot/env`. `tickr-auth-secrets.service` (`tickr-secrets auth`) writes them to `/run/tickr-auth/env`, 600, owner `tickr-auth`: the bot's account never holds them and tickr-auth never holds the bot's. |
 | `aws_ebs_volume.auth` (1 GiB gp3, encrypted, `prevent_destroy`) at `/srv/tickr/auth/data` | Its SQLite store ([store] `store_dir`), 0700 `tickr-auth`, on a disk of its own: never mounted into the bot's containers, and a restore of one service never rolls back the other. Snapshotted nightly with the data disk (same tag and policy). |
 | `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot: it may answer on `auth_port` and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route), nothing else: no other loopback port, no instance metadata, no internet. |
-| `docker-tickr.conf` (drop-in for docker.service) | Docker starts only after `tickr-imds-block` and `tickr-auth-firewall` succeeded, and not at all if either fails: no container runs unfenced. |
+| `docker-tickr.conf` (drop-in for docker.service) | Docker starts only after `tickr-imds-block` and `tickr-auth-firewall` succeeded, and not at all if either fails: no container runs unfenced after a boot. |
+| `tickr-auth-guard.timer` | Every minute `tickr-auth-firewall --guard` compares the rules with what they must be (chain exact, jump first in OUTPUT) and stops tickr-auth's containers if they differ, so a flush or reload while it runs stops it within a minute. The start below runs the same check first. |
 | Caddy route `/auth/v1/*` | To `127.0.0.1:auth_port` with the path and Host unchanged, `X-Forwarded-For` set to the TCP client, no `Cookie` passed in and no `Set-Cookie` out. Everything else still goes to the trading API; its revoke route has its own loopback port, which Caddy never forwards to. |
 | `tickr-image-pull auth <commit>` | Pulls `auth-<commit>` and marks it `release-auth-<commit>`, kept like the bot's releases. |
 
@@ -276,6 +277,8 @@ send tickr-auth-setup /usr/local/bin/tickr-auth-setup 755
 send tickr-auth-firewall /usr/local/bin/tickr-auth-firewall 755
 send tickr-auth-firewall.service /etc/systemd/system/tickr-auth-firewall.service 644
 send tickr-auth-secrets.service /etc/systemd/system/tickr-auth-secrets.service 644
+send tickr-auth-guard.service /etc/systemd/system/tickr-auth-guard.service 644
+send tickr-auth-guard.timer /etc/systemd/system/tickr-auth-guard.timer 644
 send docker-tickr.conf /etc/systemd/system/docker.service.d/tickr.conf 644
 ARGS="$(terraform output -raw auth_uid) $(terraform output -raw auth_port) $(terraform output -raw auth_revoke_port) $(terraform output -raw auth_volume_id)"
 ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
@@ -298,18 +301,27 @@ Fill `tickr-auth/env` from a file that never enters the repo, as for the bot (ti
 commit of main whose image CI pushed:
 ```sh
 C=<40-character commit>
+sudo tickr-auth-firewall --check
 sudo systemctl restart tickr-auth-secrets
 sudo tickr-image-pull auth "$C"
 . /srv/tickr/etc/registry.env
 IMAGE="$TICKR_IMAGE_REPOSITORY:auth-$C"
 sudo docker run --rm --entrypoint cat "$IMAGE" /app/config/auth.toml | sudo tee /srv/tickr/auth/etc/auth.toml >/dev/null
 curl -fsSL "https://raw.githubusercontent.com/tickr-devs/tickr-bot/$C/ops/auth/compose.yaml" | sudo tee /srv/tickr/auth/etc/compose.yaml >/dev/null
+# Every switch of the config must still be off at the first start; this refuses otherwise.
+python3 -I -c 'import sys, tomllib
+raw = tomllib.load(open(sys.argv[1], "rb"))
+on = [f"[{s}] {k}" for s, v in raw.items() if isinstance(v, dict) for k, x in v.items() if x is True]
+print("switches on:", on or "none")
+sys.exit(1 if on else 0)' /srv/tickr/auth/etc/auth.toml
 sudo env TICKR_AUTH_IMAGE="$IMAGE" TICKR_AUTH_UID="$(id -u tickr-auth)" \
   TICKR_AUTH_CONFIG_HOST=/srv/tickr/auth/etc/auth.toml TICKR_AUTH_ENV_HOST=/run/tickr-auth/env \
   TICKR_AUTH_DATA_HOST=/srv/tickr/auth/data \
   docker compose -f /srv/tickr/auth/etc/compose.yaml up -d
 ```
-`docker compose -p tickr-auth stop` stops it; the bot, its API and position protection never
+The env file holds only `tickr-auth/env`'s names (`tickr-secrets auth` reads no other secret).
+Switching a feature on is a reviewed change of `auth.toml` in tickr-bot and a new image, never an
+edit on the server. `docker compose -p tickr-auth stop` stops it; the bot, its API and position protection never
 depend on it.
 
 ## Release image

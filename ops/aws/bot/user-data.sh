@@ -64,6 +64,8 @@ put /etc/systemd/system/tickr-imds-block.service '${files["tickr-imds-block.serv
 put /usr/local/bin/tickr-auth-setup '${files["tickr-auth-setup"]}' 755
 put /usr/local/bin/tickr-auth-firewall '${files["tickr-auth-firewall"]}' 755
 put /etc/systemd/system/tickr-auth-firewall.service '${files["tickr-auth-firewall.service"]}' 644
+put /etc/systemd/system/tickr-auth-guard.service '${files["tickr-auth-guard.service"]}' 644
+put /etc/systemd/system/tickr-auth-guard.timer '${files["tickr-auth-guard.timer"]}' 644
 put /etc/systemd/system/tickr-auth-secrets.service '${files["tickr-auth-secrets.service"]}' 644
 install -d /etc/systemd/system/docker.service.d
 put /etc/systemd/system/docker.service.d/tickr.conf '${files["docker-tickr.conf"]}' 644

@@ -1,0 +1,11 @@
+# Checks tickr-auth's firewall rules once a minute (tickr-auth-guard.service).
+[Unit]
+Description=Tickr: check tickr-auth's firewall rules every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

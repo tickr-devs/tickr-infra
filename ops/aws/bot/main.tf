@@ -18,7 +18,8 @@ locals {
   runtime_files = ["tickr-secrets", "tickr-secrets.service", "tickr-heartbeat",
     "tickr-heartbeat.service", "tickr-heartbeat.timer", "Caddyfile", "caddy-tickr.conf",
     "tickr-image-pull", "tickr-imds-block.service", "tickr-auth-secrets.service",
-  "tickr-auth-setup", "tickr-auth-firewall", "tickr-auth-firewall.service", "docker-tickr.conf"]
+    "tickr-auth-setup", "tickr-auth-firewall", "tickr-auth-firewall.service", "tickr-auth-guard.service",
+  "tickr-auth-guard.timer", "docker-tickr.conf"]
 }
 
 data "aws_vpc" "default" {

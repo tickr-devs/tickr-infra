@@ -1,0 +1,9 @@
+# Stops tickr-auth's containers when its uid's firewall rules are not exactly in place
+# (tickr-auth-firewall --guard). Started every minute by tickr-auth-guard.timer.
+[Unit]
+Description=Tickr: stop tickr-auth if its firewall rules are gone
+After=docker.service tickr-auth-firewall.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tickr-auth-firewall --guard

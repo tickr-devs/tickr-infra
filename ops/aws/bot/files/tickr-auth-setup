@@ -7,7 +7,8 @@
 #   - /srv/tickr/etc/auth.env: the uid and ports (not secrets) for the firewall and Caddy;
 #   - its own encrypted disk at /srv/tickr/auth/data (0700, tickr-auth), formatted only when it
 #     holds no filesystem yet; /srv/tickr/auth/etc (root's) for auth.toml and compose.yaml;
-#   - tickr-auth-firewall.service enabled and started, tickr-auth-secrets.service enabled.
+#   - tickr-auth-firewall.service and tickr-auth-guard.timer enabled and started,
+#     tickr-auth-secrets.service enabled.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
@@ -51,6 +52,8 @@ chmod 700 /srv/tickr/auth/data
 
 systemctl daemon-reload
 systemctl enable --now tickr-auth-firewall.service
+tickr-auth-firewall --check
+systemctl enable --now tickr-auth-guard.timer
 # Empty until the owner fills tickr-auth/env: a failure here is noted, never fatal.
 systemctl enable tickr-auth-secrets.service
 systemctl start tickr-auth-secrets.service || echo "tickr-auth-secrets: secret not filled yet"
