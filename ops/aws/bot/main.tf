@@ -299,7 +299,9 @@ resource "aws_instance" "bot" {
     auth_revoke_port = var.auth_revoke_port
     auth_volume_id   = aws_ebs_volume.auth.id
     # Runtime files (files/), passed as base64 so the template never interprets their text.
-    files = { for name in local.runtime_files : name => filebase64("${path.module}/files/${name}") }
+    # Each one gzipped before base64: base64 of plain text barely compresses in the outer gzip, so
+    # this keeps the whole under EC2's limit (user-data.sh's put() unpacks them).
+    files = { for name in local.runtime_files : name => base64gzip(file("${path.module}/files/${name}")) }
   }))
 
   tags = {

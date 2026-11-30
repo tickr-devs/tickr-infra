@@ -7,7 +7,8 @@ measures it in CI.
 
     python3 ops/aws/checks/user_data_size.py ops/aws/bot ops/aws/web
 
-Rendering: ${files["NAME"]} becomes the base64 of files/NAME (as filebase64() in main.tf), every
+Rendering: ${files["NAME"]} becomes the base64 of files/NAME (as filebase64() in main.tf), or of
+its gzip when the stack's main.tf passes base64gzip(file(...)) for its files, every
 other ${name} a 64-character stand-in (longer than any real value: ids, versions, domains,
 sha256), and $${ the literal ${. The script refuses a template directive (%{), which it does not
 render."""
@@ -26,11 +27,15 @@ def render(stack: Path) -> bytes:
     text = (stack / "user-data.sh").read_text(encoding="utf-8")
     if "%{" in text:
         sys.exit(f"{stack}: template directives (%{{) are not rendered by this check")
-    text = re.sub(
-        r'\$\{files\["([^"]+)"\]\}',
-        lambda m: base64.b64encode((stack / "files" / m.group(1)).read_bytes()).decode(),
-        text,
-    )
+    gzipped = "base64gzip(file(" in (stack / "main.tf").read_text(encoding="utf-8")
+
+    def encoded(name: str) -> str:
+        raw = (stack / "files" / name).read_bytes()
+        # Terraform's base64gzip uses Go's default compression level, 6 in Python's terms.
+        return base64.b64encode(gzip.compress(raw, compresslevel=6, mtime=0) if gzipped
+                                else raw).decode()
+
+    text = re.sub(r'\$\{files\["([^"]+)"\]\}', lambda m: encoded(m.group(1)), text)
     text = re.sub(r"(?<!\$)\$\{[A-Za-z0-9_]+\}", STAND_IN, text)
     return text.replace("$${", "${").encode("utf-8")
 

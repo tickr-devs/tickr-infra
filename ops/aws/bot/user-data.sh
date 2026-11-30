@@ -50,7 +50,7 @@ chown tickr:tickr /srv/tickr/data
 chmod 700 /srv/tickr/data
 
 # Runtime files (files/ in the repo).
-put() { echo "$2" | base64 -d > "$1"; chmod "$3" "$1"; }
+put() { echo "$2" | base64 -d | gunzip > "$1"; chmod "$3" "$1"; }
 put /usr/local/bin/tickr-secrets '${files["tickr-secrets"]}' 755
 put /etc/systemd/system/tickr-secrets.service '${files["tickr-secrets.service"]}' 644
 put /usr/local/bin/tickr-heartbeat '${files["tickr-heartbeat"]}' 755
