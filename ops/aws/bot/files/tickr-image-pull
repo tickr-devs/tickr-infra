@@ -4,7 +4,9 @@
 #   sudo tickr-image-pull auth <40-character commit>   the tickr-auth image, tag auth-<commit>
 # Reads the repository from /srv/tickr/etc/registry.env and the region from aws.env (both written
 # at first boot). Signs in to the registry with the server role for this run only: the short-lived
-# registry password goes through a pipe and the login is removed on exit. Then it adds the tag
+# registry password goes through a pipe into a Docker client config of its own, in a root-only
+# folder on /run (memory, never the disk), which is deleted on exit; /root/.docker/config.json is
+# never written (a login left there by an older version is removed first). Then it adds the tag
 # release-<tag> to the same image in the registry, which the lifecycle rule never counts against
 # the newest-images limit, so a rollback or a rebuilt server can always pull a deployed release.
 # Never deploys: deploy-server.sh takes the commit next.
@@ -35,11 +37,18 @@ registry=${TICKR_IMAGE_REPOSITORY%%/*}
 repository=${TICKR_IMAGE_REPOSITORY#*/}
 
 work=$(mktemp -d)
-trap 'docker logout "$registry" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
+# The login's own Docker config: on /run (tmpfs), mode 700, gone on exit and at the latest at the
+# next boot; the password inside expires after 12 hours whatever happens to this script.
+login=$(mktemp -d -p /run tickr-image-pull.XXXXXX)
+trap 'rm -rf "$login" "$work"' EXIT
+# A login an older version of this script left in the default config (it logged in there).
+docker logout "$registry" >/dev/null 2>&1 || true
+aws ecr get-login-password \
+  | DOCKER_CONFIG="$login" docker login --username AWS --password-stdin "$registry" >/dev/null 2>&1 \
+  || { echo "tickr-image-pull: registry sign-in failed" >&2; exit 1; }
 # Quiet on success: the registry host holds the account number (not a credential). A failed pull's
 # error from Docker may still name it.
-docker pull -q "$TICKR_IMAGE_REPOSITORY:$tag" >/dev/null
+DOCKER_CONFIG="$login" docker pull -q "$TICKR_IMAGE_REPOSITORY:$tag" >/dev/null
 
 release="release-$tag"
 digest_of() {
