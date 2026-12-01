@@ -393,7 +393,9 @@ sudo /srv/tickr/bin/deploy-server.sh <commit>       # refuses unless flat (docs/
 ```
 
 `tickr-image-pull` reads the repository from `/srv/tickr/etc/registry.env` (written at first
-boot from the stack) and signs in to the registry only for that run. The registry keeps the newest
+boot from the stack) and signs in to the registry only for that run, into a Docker config of its
+own on `/run` (memory) that it deletes on exit, so no registry password is ever stored on the
+disk (`/root/.docker/config.json` holds none). The registry keeps the newest
 `images_kept` commit images and, separately, the newest `releases_kept` deployed releases: an
 image tagged `release-…` is never expired by the commit-count rule, so a rollback or a rebuilt
 server can always pull it. The server role may add a tag to an image already in the registry,
