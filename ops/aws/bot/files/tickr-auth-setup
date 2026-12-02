@@ -54,7 +54,7 @@ bot_gid=$(id -g tickr 2>/dev/null) || { echo "tickr-auth-setup: the bot account 
 [ "$bot_gid" != "$(id -g tickr-auth)" ] || { echo "tickr-auth-setup: the bot's group is tickr-auth's" >&2; exit 1; }
 install -d -m 2750 -o tickr-auth -g "$bot_gid" /srv/tickr/auth/sync
 # install -d leaves an existing folder's owner and mode alone on some versions: set them anyway
-# (chown clears setgid, so the mode comes after it).
+# (the mode is set last, so it holds whatever chown does to the bits).
 chown "tickr-auth:$bot_gid" /srv/tickr/auth/sync
 chmod 2750 /srv/tickr/auth/sync
 dev=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume//-/}
