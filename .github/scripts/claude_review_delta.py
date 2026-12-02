@@ -2,7 +2,9 @@
 
 The workflow writes previous-head.txt and delta.patch into the review input only when the
 tickr-merge App reviewed an earlier head of the pull request (approved it, or recorded that changes
-were requested) and that head is an ancestor of the current one. Only the App's own reviews count:
+were requested) against the base branch the pull request still has, and that head is an ancestor
+of the current one. A changed base (edited, or retargeted when a stacked base branch is deleted),
+a force push, or any failure gives a full review. Only the App's own reviews count:
 no workflow or person can post as it, so the record cannot be forged by a branch. The full diff and
 the full list of changed files stay in the input, and the model is chosen from all of them; the
 note only narrows where the review spends its reading.
@@ -21,7 +23,7 @@ PREVIOUS_FILE = "previous-head.txt"
 # The change from that head to the current one.
 DELTA_FILE = "delta.patch"
 # A full commit id.
-SHA = re.compile(r"[0-9a-f]{40}")
+SHA = re.compile(rb"[0-9a-f]{40}")
 
 
 def delta_note(review_dir: Path) -> str:
@@ -31,13 +33,15 @@ def delta_note(review_dir: Path) -> str:
     delta_file = review_dir / DELTA_FILE
     if not previous_file.is_file() or not delta_file.is_file():
         return ""
-    previous = previous_file.read_text("utf-8").strip()
-    if not SHA.fullmatch(previous) or not delta_file.read_text("utf-8").strip():
+    # Bytes, never decoded: a diff may carry a file's raw non-UTF-8 bytes, and odd content in
+    # either file must give a full review, not a failed job.
+    previous = previous_file.read_bytes().strip()
+    if not SHA.fullmatch(previous) or not delta_file.read_bytes().strip():
         return ""
     return (
-        f"An earlier head of this pull request, {previous}, was already reviewed; that review's "
-        f"comments are in {review_dir}/comments.json. {review_dir}/{DELTA_FILE} is the change "
-        "from that head to this one. Review that change in full. The rest of diff.patch was "
+        f"An earlier head of this pull request, {previous.decode()}, was already reviewed; that "
+        f"review's comments are in {review_dir}/comments.json. {review_dir}/{DELTA_FILE} is the "
+        "change from that head to this one. Review that change in full. The rest of diff.patch was "
         "covered by the earlier review: read it only where the change affects it or an earlier "
         "comment needs checking, and do not raise again what that review already settled. The "
         "verdict is still for the whole pull request at this head.\n\n"

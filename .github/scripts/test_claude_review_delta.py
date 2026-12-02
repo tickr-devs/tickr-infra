@@ -20,17 +20,23 @@ class DeltaNoteTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def write(self, previous: str | None, patch: str | None) -> str:
-        if previous is not None:
-            (self.dir / PREVIOUS_FILE).write_text(previous)
-        if patch is not None:
-            (self.dir / DELTA_FILE).write_text(patch)
+    def write(self, previous: str | bytes | None, patch: str | bytes | None) -> str:
+        for name, content in ((PREVIOUS_FILE, previous), (DELTA_FILE, patch)):
+            if content is not None:
+                data = content if isinstance(content, bytes) else content.encode()
+                (self.dir / name).write_bytes(data)
         return delta_note(self.dir)
 
     def test_a_reviewed_ancestor_gives_the_note(self) -> None:
         note = self.write(PREVIOUS + "\n", PATCH)
         self.assertIn(PREVIOUS, note)
         self.assertIn(DELTA_FILE, note)
+
+    def test_a_non_utf8_delta_still_gives_the_note(self) -> None:
+        self.assertIn(PREVIOUS, self.write(PREVIOUS, b"+caf\xe9\n"))
+
+    def test_a_non_utf8_commit_id_is_a_full_review(self) -> None:
+        self.assertEqual(self.write(b"\xff" * 40, PATCH), "")
 
     def test_no_earlier_review_is_a_full_review(self) -> None:
         self.assertEqual(self.write(None, None), "")
