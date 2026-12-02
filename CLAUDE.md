@@ -22,8 +22,8 @@ Terraform of the Tickr servers (bot, web, account settings). Split out of tickr-
 
 ## How we work
 
-- Work on a branch, open a pull request, keep it small. Threads never merge their own PRs; the
-  Reviewer thread reviews and queues them. Changes to the bot server, its access or the OIDC role
-  also need Fable at the exact head.
+- Work on a branch, open a pull request, keep it small. The `claude-review` workflow reviews
+  every pull request head and, when it approves, approves and queues that head; threads never
+  merge or queue their own pull requests.
 - Releases: Actions > release after each apply (semver tag), so the tag says what runs in AWS.
 - Write code, comments, commits and docs in English. The owner reads Russian in chat.
