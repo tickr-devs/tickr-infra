@@ -80,6 +80,16 @@ variable "offsite_max_bytes" {
   description = "Largest off-server alarm file in bytes the heartbeat copies to the bucket (files/tickr-heartbeat); a larger one is refused and journaled. The file holds about 1 KB per device and, while a Live Activity is live, its last content: well under this."
   type        = number
   default     = 65536
+  validation {
+    condition     = var.offsite_max_bytes > 0 && floor(var.offsite_max_bytes) == var.offsite_max_bytes
+    error_message = "offsite_max_bytes must be a positive whole number."
+  }
+}
+
+variable "offsite_refresh_seconds" {
+  description = "Seconds after which the bot's watchdog rewrites an unchanged off-server alarm file, so its written_at stays fresh: tickr-bot config/bot.toml [offsite_alarm] refresh_seconds (CI job server-uids compares them). Read here only to check offsite_max_age_seconds."
+  type        = number
+  default     = 60
 }
 
 variable "offsite_fallback_text" {
@@ -89,23 +99,27 @@ variable "offsite_fallback_text" {
 }
 
 variable "offsite_max_age_seconds" {
-  description = "Oldest off-server alarm file, in seconds since its written_at, whose pushes the function still sends; older (the watchdog stopped before the server) sends Telegram only. Above tickr-bot [offsite_alarm] refresh_seconds (60) plus heartbeat_missing_seconds and the copy's delay, so a file from a watchdog that ran until the server died is always fresh enough."
+  description = "Oldest off-server alarm file, in seconds since its written_at, whose pushes the function still sends; older (the watchdog stopped before the server) sends Telegram only. Above offsite_refresh_seconds plus heartbeat_missing_seconds (checked) plus the copy's few seconds, so a file from a watchdog that ran until the server died is always fresh enough."
   type        = number
   default     = 300
+  validation {
+    condition     = var.offsite_max_age_seconds > var.offsite_refresh_seconds + var.heartbeat_missing_seconds
+    error_message = "offsite_max_age_seconds must be above offsite_refresh_seconds plus heartbeat_missing_seconds."
+  }
 }
 
 variable "offsite_send_seconds" {
-  description = "Deadline in seconds for each call the off-server alarm function makes (Telegram, each APNs connection and push); a call past it is logged as a timeout, never retried. At most half of offsite_timeout_seconds, so the function always ends with its log line."
+  description = "Deadline in seconds for each call the off-server alarm function makes (the S3 read with its body, each secret read, the Telegram call, each APNs push); a call past it is logged as a timeout, never retried. A run makes at most three in a row (S3, then a secret, then Telegram or the pushes), so three of them must stay below offsite_timeout_seconds for the run to end with its log line."
   type        = number
-  default     = 10
+  default     = 8
   validation {
-    condition     = var.offsite_send_seconds > 0 && var.offsite_send_seconds * 2 <= var.offsite_timeout_seconds
-    error_message = "offsite_send_seconds must be positive and at most half of offsite_timeout_seconds."
+    condition     = var.offsite_send_seconds > 0 && var.offsite_send_seconds * 3 < var.offsite_timeout_seconds
+    error_message = "offsite_send_seconds must be positive and three of it below offsite_timeout_seconds."
   }
 }
 
 variable "offsite_timeout_seconds" {
-  description = "Seconds the off-server alarm function may run: reading the file and two secrets, then Telegram and the pushes at once, each call within offsite_send_seconds."
+  description = "Seconds the off-server alarm function may run: the S3 read, then Telegram and the pushes at once (each a secret read and its calls), each call within offsite_send_seconds."
   type        = number
   default     = 30
 }

@@ -48,8 +48,9 @@ jobs:
     # service_uid. tickr-auth likewise: server-image.yml TICKR_AUTH_UID/GID against auth_uid, and
     # tickr-bot config/auth.toml's listen port and revoke port against auth_port and
     # auth_revoke_port (Caddy's route and the firewall rules). The off-server alarm likewise:
-    # config/bot.toml [offsite_alarm] file and [runtime] watchdog_status_stale_seconds against
-    # offsite_alarm_file and heartbeat_missing_seconds, runtime/offsite.py FILE_VERSION against
+    # config/bot.toml [offsite_alarm] file and refresh_seconds and [runtime]
+    # watchdog_status_stale_seconds against offsite_alarm_file, offsite_refresh_seconds and
+    # heartbeat_missing_seconds, runtime/offsite.py FILE_VERSION against
     # ops/aws/bot/offsite/index.mjs. A change lands in the other repo first, then here.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -117,19 +118,22 @@ jobs:
           check test -n "$auth_port"
           check test "$auth_port" = "$port_tf"
           check test "$revoke_port" = "$revoke_tf"
-          read -r offsite_file stale_seconds < <(python3 - bot.toml <<'PY'
+          read -r offsite_file refresh_seconds stale_seconds < <(python3 - bot.toml <<'PY'
           import sys, tomllib
           raw = tomllib.load(open(sys.argv[1], "rb"))
-          print(raw["offsite_alarm"]["file"], raw["runtime"]["watchdog_status_stale_seconds"])
+          offsite = raw["offsite_alarm"]
+          print(offsite["file"], offsite["refresh_seconds"], raw["runtime"]["watchdog_status_stale_seconds"])
           PY
           )
           file_tf=$(sed -n '/^variable "offsite_alarm_file"/,/^}/s/^ *default *= *"\(.*\)"$/\1/p' ops/aws/bot/variables.tf)
           missing_tf=$(default_of ops/aws/bot/variables.tf heartbeat_missing_seconds)
+          refresh_tf=$(default_of ops/aws/bot/variables.tf offsite_refresh_seconds)
           version_bot=$(sed -n 's/^FILE_VERSION = \([0-9]*\).*/\1/p' offsite.py)
           version_fn=$(sed -n 's/^const FILE_VERSION = \([0-9]*\);$/\1/p' ops/aws/bot/offsite/index.mjs)
-          echo "offsite: file $offsite_file/$file_tf, silent after $stale_seconds/$missing_tf s, version $version_bot/$version_fn"
+          echo "offsite: file $offsite_file/$file_tf, refresh $refresh_seconds/$refresh_tf s, silent after $stale_seconds/$missing_tf s, version $version_bot/$version_fn"
           check test -n "$offsite_file"
           check test "$offsite_file" = "$file_tf"
           check test "$stale_seconds" = "$missing_tf"
+          check test "$refresh_seconds" = "$refresh_tf"
           check test -n "$version_bot"
           check test "$version_bot" = "$version_fn"

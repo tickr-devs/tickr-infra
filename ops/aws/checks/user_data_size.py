@@ -11,8 +11,9 @@ Rendering: ${files} becomes the runtime files' bundle as main.tf builds it (each
 `runtime_files`, in that order, after a line "#==> NAME", gzipped, base64), every other ${name}
 a 64-character stand-in (longer than any real value: ids, versions, domains, sha256), and $${
 the literal ${. Both gzips use Terraform's level (Go's default, 6 in Python's terms). The script
-refuses a template directive (%{), which it does not render, and a runtime file with a line
-starting "#==> ", which would split the bundle."""
+refuses a template directive (%{), which it does not render, and a runtime file that would
+split the bundle wrongly: one with a line starting "#==> ", or one that is empty or does not end
+with a newline (the next file's marker would join its last line)."""
 
 import base64
 import gzip
@@ -36,6 +37,8 @@ def bundle(stack: Path) -> str:
         text = (stack / "files" / name).read_text(encoding="utf-8")
         if any(line.startswith(MARKER) for line in text.splitlines()):
             sys.exit(f"{stack}/files/{name}: a line starts with {MARKER!r}, which splits the bundle")
+        if not text.endswith("\n"):
+            sys.exit(f"{stack}/files/{name}: empty or no final newline, which joins the next file")
         parts.append(f"{MARKER}{name}\n{text}")
     raw = "".join(parts).encode("utf-8")
     return base64.b64encode(gzip.compress(raw, compresslevel=LEVEL, mtime=0)).decode()

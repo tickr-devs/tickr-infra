@@ -14,8 +14,9 @@ k | curl -fsSo /dev/null -m5 -K - --aws-sigv4 "aws:amz:$r:monitoring" "https://m
   -d "Action=PutMetricData&Version=2010-08-01&Namespace=Tickr%2FBot&MetricData.member.1.MetricName=Heartbeat&MetricData.member.1.Value=1&MetricData.member.1.StorageResolution=1"
 [ -n "${TICKR_OFFSITE_FILE:-}" ] || exit 0
 # Read as the tickr account, which owns the data folder: a link there reaches nothing root-only.
-n=$TICKR_OFFSITE_MAX_BYTES p=/run/tickr-offsite.json
-setpriv --reuid=tickr --regid=tickr --clear-groups head -c $((n + 1)) "/srv/tickr/data/$TICKR_OFFSITE_FILE" >$p 2>/dev/null || exit 0
+n=$TICKR_OFFSITE_MAX_BYTES p=/run/tickr-offsite.json d=/srv/tickr/data/$TICKR_OFFSITE_FILE
+[ -e "$d" ] || [ -L "$d" ] || exit 0
+setpriv --reuid=tickr --regid=tickr --clear-groups head -c $((n + 1)) "$d" >$p
 [ "$(wc -c <$p)" -le "$n" ] || { echo "offsite file over $n bytes, not copied" >&2; exit 1; }
 s=$(sha256sum $p | cut -d' ' -f1)
 [ "$s" != "$(cat /run/tickr-offsite.sha256 2>/dev/null)" ] || exit 0

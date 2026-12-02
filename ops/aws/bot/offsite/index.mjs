@@ -7,8 +7,9 @@
 // than the one it shows. No push from a file older than MAX_AGE_SECONDS (a watchdog that stopped
 // before the server left tokens and content that may be stale) and none to a token past its
 // expires_at; Telegram goes out either way. One attempt per message, never retried: offsite.tf
-// turns off Lambda's own retries, and every call has a deadline (SEND_SECONDS), so a host that
-// never answers is logged as a timeout and the run still ends with its log line.
+// turns off Lambda's own retries, and every call has a deadline (SEND_SECONDS; at most three run
+// one after another, below the function's timeout), so a host that never answers is logged as a
+// timeout and the run still ends with its log line.
 //
 // Never logs a token, a key or a message text: only counts, HTTP statuses and Apple's reason word.
 // Node's own http2 and crypto: no package to install or pin.
@@ -74,10 +75,15 @@ function checked(doc) {
   return doc;
 }
 
+// One deadline for the request and the read of its body.
 async function file() {
+  const abortSignal = AbortSignal.timeout(deadline());
   const answer = await s3.send(new GetObjectCommand({ Bucket: env("BUCKET"), Key: env("OBJECT") }),
-    { abortSignal: AbortSignal.timeout(deadline()) });
-  return checked(JSON.parse(await answer.Body.transformToString()));
+    { abortSignal });
+  const body = await Promise.race([answer.Body.transformToString(), new Promise((_, reject) => {
+    abortSignal.addEventListener("abort", () => reject(abortSignal.reason));
+  })]);
+  return checked(JSON.parse(body));
 }
 
 const base64url = (data) => Buffer.from(data).toString("base64url");
