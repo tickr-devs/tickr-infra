@@ -138,7 +138,8 @@ class ChooseTest(unittest.TestCase):
             self.run_choose({"critical": False}, forced="yes")
 
 
-# This repository's critical-paths file, read the way the workflow reads it.
+# tickr-infra's own critical-paths file (next to this script, also when the review job runs it
+# from reviewer/ for another repository, whose file it does not check).
 CRITICAL_FILE = Path(__file__).resolve().parents[1] / "claude-review-critical.txt"
 
 

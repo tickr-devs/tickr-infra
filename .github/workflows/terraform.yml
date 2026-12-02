@@ -56,11 +56,14 @@ jobs:
       # Here because this required job runs once per pull request (the other one per stack).
       - name: No chat quotes or decision attributions in tracked files
         run: python3 .github/scripts/check_no_chat.py
-      # The review workflow runs these from tickr-infra's main branch for every repository; here they
-      # test the pull request's copy, so a broken script or critical-paths pattern cannot merge and
-      # stop every later review.
-      - name: Tests of the review scripts
-        run: python3 -m unittest discover -s .github/scripts -p "test_claude_review_*.py"
+      # The review workflow runs the scripts from tickr-infra's main branch for every repository;
+      # here the pull request's copy is checked: every script compiles (claude_review.py needs the
+      # Agent SDK, so it is compiled, not imported), and the tests of the path guard, the model
+      # choice and this repository's critical-paths file pass.
+      - name: Review scripts compile and their tests pass
+        run: |
+          python3 -m py_compile .github/scripts/claude_review*.py
+          python3 -m unittest discover -s .github/scripts -p "test_claude_review_*.py"
       - name: Compare uids and ports with the sibling repos
         run: |
           set -eu

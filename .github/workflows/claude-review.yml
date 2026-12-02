@@ -14,17 +14,21 @@ name: claude-review
 # verdict also dismisses the App's earlier approvals. Drafts are skipped.
 #
 # One reviewer: this file and .github/scripts/claude_review*.py live only in tickr-infra. Each
-# other repository has a small .github/workflows/claude-review.yml that calls this one with
-# `secrets: inherit`; the github context (event, repository, pull request) is then the caller's.
+# other repository has a small .github/workflows/claude-review.yml that calls this one, passing
+# only the secret TICKR_MERGE_APP_KEY by name (never `secrets: inherit`), from a job that grants
+# contents: write, pull-requests: write, issues: write and id-token: write (the jobs here can
+# only keep or narrow that). The github context (event, repository, pull request) is the
+# caller's.
 # The scripts are checked out from tickr-infra's main branch into reviewer/; the rules the pull
 # request is judged by come from the caller's base branch: its CLAUDE.md,
 # .github/claude-review.md and .github/claude-review-critical.txt.
 #
 # Safety:
-# - The trigger is `pull_request_target`, so the calling workflow and the instructions come from
-#   the base branch, and this workflow and the review scripts from tickr-infra's main branch: a
-#   pull request cannot edit its own reviewer to approve itself. The pull request's head is checked out into review/head as data only, without
-#   credentials, and nothing from it is ever executed. Pull requests from forks are skipped.
+# - The trigger is `pull_request_target`, so the calling workflow and the instructions come from the
+#   base branch, and this workflow and the review scripts from tickr-infra's main branch: a pull
+#   request cannot edit its own reviewer to approve itself. The pull request's head is checked out
+#   into review/head as data only, without credentials, and nothing from it is ever executed. Pull
+#   requests from forks are skipped.
 # - Claude sees only trusted input: the description and diff of a branch in this repository, and
 #   earlier comments whose author has write access (OWNER, MEMBER or COLLABORATOR) or is this
 #   workflow's bot. Anyone on GitHub can comment on a public pull request; those comments are
@@ -50,6 +54,10 @@ on:
   # The other Tickr repositories call this workflow from their own claude-review.yml on the same
   # pull_request_target events, so there is one reviewer for all of them (see "One reviewer").
   workflow_call:
+    secrets:
+      TICKR_MERGE_APP_KEY:
+        description: Private key of the tickr-merge GitHub App, used only by the queue job.
+        required: true
 # The workflow token can do nothing by default; each job asks for what it needs.
 permissions: {}
 jobs:

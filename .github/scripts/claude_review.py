@@ -1,16 +1,17 @@
 """Claude's review of one pull request head, run by .github/workflows/claude-review.yml.
 
-Runs with the review root as its working directory: `head/` holds the pull request's head
-commit (data only, never executed) and REVIEW_DIR the description, diff and trusted earlier
-comments written by the workflow's previous step. This script and the instructions file
-(REVIEW_INSTRUCTIONS) come from the base branch, so a pull request cannot change its own
-reviewer. Claude runs through the Claude Agent SDK with Read, Grep and Glob, plus one tool that
-records a comment on a changed line. Every tool call passes the PreToolUse hook `guard_tool`,
-which denies anything but those tools and any path outside the review root; `allow_tool` repeats
-the check for calls the CLI would ask about. The workflow removes every symlink under head/
-before this runs, so a search that starts inside the root cannot walk out of it. Claude has no
-shell, no network tools and no GitHub token; the OIDC request credentials are removed from the
-environment before Claude starts.
+Runs with the review root as its working directory: `head/` holds the pull request's head commit
+(data only, never executed) and REVIEW_DIR the description, diff and trusted earlier comments
+written by the workflow's previous step. This script comes from tickr-infra's main branch (the
+workflow checks it out into reviewer/), and the instructions file (REVIEW_INSTRUCTIONS) and the
+critical-paths file (REVIEW_CRITICAL_PATHS) from the base branch of the pull request's
+repository, so a pull request cannot change its own reviewer. Claude runs through the Claude
+Agent SDK with Read, Grep and Glob, plus one tool that records a comment on a changed line.
+Every tool call passes the PreToolUse hook `guard_tool`, which denies anything but those tools
+and any path outside the review root; `allow_tool` repeats the check for calls the CLI would ask
+about. The workflow removes every symlink under head/ before this runs, so a search that starts
+inside the root cannot walk out of it. Claude has no shell, no network tools and no GitHub
+token; the OIDC request credentials are removed from the environment before Claude starts.
 
 The model is chosen first. A pull request with the label claude-review-critical
 (REVIEW_FORCE_CRITICAL) or one that changes a path listed in the base branch's
