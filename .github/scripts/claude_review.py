@@ -57,6 +57,7 @@ from claude_agent_sdk import (
     query,
     tool,
 )
+from claude_review_delta import delta_note
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import choose, load_patterns
 from claude_review_usage import total_tokens, triage_usages
@@ -290,7 +291,11 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]
 async def review(review_dir: Path, instructions: str) -> dict[str, object]:
     model, route, triage_cost, triage_usage = await choose_model(review_dir)
     result = await ask(
-        model, context(review_dir) + instructions, VERDICT_SCHEMA, MAX_TURNS, MAX_BUDGET_USD
+        model,
+        context(review_dir) + delta_note(review_dir) + instructions,
+        VERDICT_SCHEMA,
+        MAX_TURNS,
+        MAX_BUDGET_USD,
     )
     return {
         "verdict": result.structured_output["verdict"],

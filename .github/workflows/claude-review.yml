@@ -11,7 +11,10 @@ name: claude-review
 # .github/scripts/claude_review.py for how the model is chosen). Each run first turns auto-merge
 # off, so a head pushed after an approval never merges unreviewed; only an approval of that exact
 # head turns it back on. A "changes"
-# verdict also dismisses the App's earlier approvals. Drafts are skipped.
+# verdict also dismisses the App's earlier approvals and records the reviewed head with an App
+# comment. Drafts are skipped. A re-review of a later head that descends from the last head the
+# App approved or recorded reads the change since that head in full and the rest only where the
+# change affects it (.github/scripts/claude_review_delta.py).
 #
 # One reviewer: this file and .github/scripts/claude_review*.py live only in tickr-infra. Each
 # other repository has a small .github/workflows/claude-review.yml that calls this one, passing
@@ -124,6 +127,9 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       # Inside review/, the only place Claude may read (paths relative to review/).
       REVIEW_DIR: input
+      # The merge App's bot account (the App tickr-merge, TICKR_MERGE_APP_ID); its reviews mark
+      # the heads already reviewed.
+      MERGE_APP_LOGIN: tickr-merge[bot]
     steps:
       # The pull request's base branch: its rules, review instructions and critical paths.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,6 +187,25 @@ jobs:
               | {id, in_reply_to: .in_reply_to_id, author: .user.login, at: .created_at, path,
                 line: (.line // .original_line), body}"
           } | jq -s 'sort_by(.at)' > "$REVIEW_DIR/comments.json"
+          # A re-review looks at what changed since the last reviewed head (see
+          # .github/scripts/claude_review_delta.py). That head is the commit of the latest review
+          # by the merge App, which only the queue job can post as; it counts only while it is an
+          # ancestor of this head. Otherwise, or when anything here fails, the review is full.
+          previous=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews?per_page=100" \
+            --jq ".[] | select(.user.login == \"$MERGE_APP_LOGIN\")
+              | \"\(.submitted_at) \(.commit_id)\"" | sort | tail -n 1 | cut -d ' ' -f 2) \
+            || previous=""
+          if [ -n "$previous" ] && [ "$previous" != "$HEAD_SHA" ]; then
+            status=$(gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" --jq .status) \
+              || status=unknown
+            if [ "$status" = ahead ] && gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" \
+                -H "Accept: application/vnd.github.diff" > "$REVIEW_DIR/delta.patch"; then
+              echo "$previous" > "$REVIEW_DIR/previous-head.txt"
+              echo "Re-review of the changes since $previous" >> "$GITHUB_STEP_SUMMARY"
+            else
+              rm -f "$REVIEW_DIR/delta.patch"
+            fi
+          fi
       - name: Install the Claude Agent SDK
         # Every package pinned by version and hash (regenerate with
         # `uv pip compile --generate-hashes --python-version 3.12
@@ -355,6 +380,10 @@ jobs:
                 gh api -X PUT "repos/$GH_REPO/pulls/$PR/reviews/$id/dismissals" \
                   -f message="Claude review requested changes at $HEAD_SHA." -f event=DISMISS --silent
               done
+          # A record that this head was reviewed, for the next review to look only at what changed
+          # since (see "A re-review" in the review job).
+          gh api "repos/$GH_REPO/pulls/$PR/reviews" -f event=COMMENT -f commit_id="$HEAD_SHA" \
+            -f body="Claude review ($MODEL_NAME) requested changes at $HEAD_SHA." --silent
       - name: Approve and queue the reviewed head
         if: ${{ env.VERDICT == 'approve' }}
         env:
