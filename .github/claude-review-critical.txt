@@ -1,0 +1,13 @@
+# Paths whose changes are always reviewed by the critical-path model (CRITICAL_MODEL in
+# .github/scripts/claude_review.py), without a triage. Read from the base branch by the
+# claude-review workflow. One pattern per line, matched case-sensitively against every changed
+# path (old and new names); "*" also matches "/", so a folder pattern covers new files in it.
+# A pull request that matches nothing is triaged by meaning, and the reviewer asks for a pattern
+# here when it finds trading-critical, sign-in or startup code that none covers.
+
+# The bot's server (it holds the broker keys and runs sign-in) and the account: IAM, budgets.
+ops/aws/bot/*
+ops/aws/account/*
+# The rules and the review and release machinery.
+CLAUDE.md
+.github/*
