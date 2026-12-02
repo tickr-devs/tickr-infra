@@ -5,9 +5,9 @@
 # A pull request that matches nothing is triaged by meaning, and the reviewer asks for a pattern
 # here when it finds trading-critical, sign-in or startup code that none covers.
 
-# The bot's server (it holds the broker keys and runs sign-in) and the account: IAM, budgets.
-ops/aws/bot/*
-ops/aws/account/*
+# The bot's server (it holds the broker keys and runs sign-in), the web server (accounts and
+# personal data) and the account: IAM, budgets.
+ops/*
 # The rules and the review and release machinery.
 CLAUDE.md
 .github/*
