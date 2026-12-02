@@ -8,6 +8,11 @@
 #   - the metadata refusal for that uid (the rule tickr-imds-block.service adds at boot);
 #   - its own encrypted disk at /srv/tickr/auth/data (0700, tickr-auth), formatted only when it
 #     holds no filesystem yet; /srv/tickr/auth/etc (root's) for auth.toml and compose.yaml;
+#   - /srv/tickr/auth/sync (2750: setgid, owner tickr-auth, group = the bot account's group): the
+#     folder of the snapshot socket tickr-auth serves the trading API (tickr-bot src/tickr/auth/
+#     syncsocket.py). Only tickr-auth may create or replace a file there; setgid gives the socket
+#     the bot's group, so the API's account can connect through its own group with no
+#     supplementary groups; its container mounts the folder read-only;
 #   - tickr-auth-firewall.service and tickr-auth-guard.timer enabled and started,
 #     tickr-auth-secrets.service enabled.
 set -euo pipefail
@@ -30,6 +35,7 @@ getent group tickr-auth >/dev/null || groupadd --gid "$uid" tickr-auth
 id tickr-auth >/dev/null 2>&1 || useradd --uid "$uid" --gid "$uid" --no-create-home \
   --home-dir /nonexistent --shell /usr/sbin/nologin tickr-auth
 [ "$(id -u tickr-auth)" = "$uid" ] || { echo "tickr-auth-setup: account tickr-auth has another uid" >&2; exit 1; }
+[ "$(id -g tickr-auth)" = "$uid" ] || { echo "tickr-auth-setup: account tickr-auth has another group" >&2; exit 1; }
 if id -nG tickr-auth | tr ' ' '\n' | grep -qx docker; then
   echo "tickr-auth-setup: tickr-auth is in the docker group" >&2
   exit 1
@@ -44,6 +50,13 @@ iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$uid" -j REJECT 2>/d
   || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner "$uid" -j REJECT
 
 install -d -m 755 -o root -g root /srv/tickr/auth /srv/tickr/auth/etc
+bot_gid=$(id -g tickr 2>/dev/null) || { echo "tickr-auth-setup: the bot account tickr is missing" >&2; exit 1; }
+[ "$bot_gid" != "$(id -g tickr-auth)" ] || { echo "tickr-auth-setup: the bot's group is tickr-auth's" >&2; exit 1; }
+install -d -m 2750 -o tickr-auth -g "$bot_gid" /srv/tickr/auth/sync
+# install -d leaves an existing folder's owner and mode alone on some versions: set them anyway
+# (the mode is set last, so it holds whatever chown does to the bits).
+chown "tickr-auth:$bot_gid" /srv/tickr/auth/sync
+chmod 2750 /srv/tickr/auth/sync
 dev=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume//-/}
 for _ in $(seq 1 60); do [ -e "$dev" ] && break; sleep 5; done
 [ -e "$dev" ] || { echo "tickr-auth-setup: disk $volume not attached" >&2; exit 1; }
