@@ -121,11 +121,14 @@ jobs:
       model_name: ${{ steps.post.outputs.model_name }}
       # JSON array of the ids of earlier line comments that this head fixes.
       resolved: ${{ steps.post.outputs.resolved }}
+      # The merge base the reviewed diff was taken from, for the App's record (may be empty).
+      merge_base: ${{ steps.collect.outputs.merge_base }}
     env:
       GH_REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       BASE_REF: ${{ github.event.pull_request.base.ref }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
       # Inside review/, the only place Claude may read (paths relative to review/).
       REVIEW_DIR: input
       # The merge App's bot account (the App tickr-merge, TICKR_MERGE_APP_ID); its reviews mark
@@ -162,6 +165,7 @@ jobs:
       - name: Test the read guard and the model choice
         run: python3 -m unittest discover -s reviewer/.github/scripts -p "test_claude_review_*.py"
       - name: Collect the trusted review input
+        id: collect
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: review
@@ -188,21 +192,37 @@ jobs:
               | {id, in_reply_to: .in_reply_to_id, author: .user.login, at: .created_at, path,
                 line: (.line // .original_line), body}"
           } | jq -s 'sort_by(.at)' > "$REVIEW_DIR/comments.json"
+          # The commit the pull request's diff is taken from (the merge base of the base branch
+          # and the head); the queue job puts it into the App's record of this review. Empty when
+          # it cannot be read, and then no later review uses this one as its starting point.
+          merge_base=$(gh api "repos/$GH_REPO/compare/$BASE_SHA...$HEAD_SHA" \
+            --jq .merge_base_commit.sha) || merge_base=""
+          [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] || merge_base=""
+          echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
           # A re-review looks at what changed since the last reviewed head (see
           # .github/scripts/claude_review_delta.py). That head is the commit of the latest review
-          # by the merge App, which only the queue job can post as, and its body names the base
-          # branch it was reviewed against ("… against <base>."). It counts only while that base
-          # is still the pull request's base and the head is an ancestor of this head. Otherwise,
-          # or when anything here fails, the review is full.
+          # by the merge App, which only the queue job can post as; its body ends with
+          # "against <base branch>@<merge base>." It counts only while the pull request has the
+          # same base branch, the current merge base is that merge base or descends from it (so
+          # a base branch rewritten under its name gives a full review), and the head is an
+          # ancestor of this head. Otherwise, or when anything here fails, the review is full.
           last=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews?per_page=100" \
             --jq '.[] | select(.user.login == env.MERGE_APP_LOGIN)
               | [.submitted_at, .commit_id,
-                 (((.body // "") | capture(" against (?<b>[^ ]+)[.]$") | .b) // "-")]
+                 (((.body // "")
+                   | capture(" against (?<b>[^ @]+)@(?<m>[0-9a-f]{40})[.]$")
+                   | .b + " " + .m) // "- -")]
               | join(" ")' \
             | sort | tail -n 1) || last=""
-          read -r _ previous previous_base <<< "$last" || true
+          read -r _ previous previous_base previous_merge_base <<< "$last" || true
+          base_status=unknown
+          if [ -n "$merge_base" ] && [ "$previous_base" = "$BASE_REF" ] \
+              && [[ "$previous_merge_base" =~ ^[0-9a-f]{40}$ ]]; then
+            base_status=$(gh api "repos/$GH_REPO/compare/$previous_merge_base...$merge_base" \
+              --jq .status) || base_status=unknown
+          fi
           if [ -n "$previous" ] && [ "$previous" != "$HEAD_SHA" ] \
-              && [ "$previous_base" = "$BASE_REF" ]; then
+              && { [ "$base_status" = identical ] || [ "$base_status" = ahead ]; }; then
             status=$(gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" --jq .status) \
               || status=unknown
             if [ "$status" = ahead ] && gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" \
@@ -357,6 +377,9 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       BASE_REF: ${{ github.event.pull_request.base.ref }}
+      # "<base branch>@<merge base>" in the App's record of the review, or "@unknown" so that no
+      # later review starts from it (see "A re-review" in the review job).
+      MERGE_BASE: ${{ needs.claude-pr-review.outputs.merge_base }}
       MODEL_NAME: ${{ needs.claude-pr-review.outputs.model_name }}
       VERDICT: ${{ needs.claude-pr-review.outputs.verdict }}
       APP_ID: ${{ vars.TICKR_MERGE_APP_ID }}
@@ -390,7 +413,9 @@ jobs:
               done
           # A record that this head was reviewed, for the next review to look only at what changed
           # since (see "A re-review" in the review job).
-          record="Claude review ($MODEL_NAME) requested changes at $HEAD_SHA against $BASE_REF."
+          [[ "$MERGE_BASE" =~ ^[0-9a-f]{40}$ ]] || MERGE_BASE=unknown
+          record="Claude review ($MODEL_NAME) requested changes at $HEAD_SHA"
+          record="$record against $BASE_REF@$MERGE_BASE."
           gh api "repos/$GH_REPO/pulls/$PR/reviews" -f event=COMMENT -f commit_id="$HEAD_SHA" \
             -f body="$record" --silent
       - name: Approve and queue the reviewed head
@@ -405,7 +430,9 @@ jobs:
             echo "head moved from $HEAD_SHA to $current; not queued"
             exit 0
           fi
+          [[ "$MERGE_BASE" =~ ^[0-9a-f]{40}$ ]] || MERGE_BASE=unknown
+          record="Approved by Claude review ($MODEL_NAME) at $HEAD_SHA"
+          record="$record against $BASE_REF@$MERGE_BASE."
           gh api "repos/$GH_REPO/pulls/$PR/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" \
-            -f body="Approved by Claude review ($MODEL_NAME) at $HEAD_SHA against $BASE_REF." \
-            --silent
+            -f body="$record" --silent
           gh pr merge "$PR" --auto --match-head-commit "$HEAD_SHA"

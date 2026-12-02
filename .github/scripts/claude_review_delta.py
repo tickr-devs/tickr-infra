@@ -1,13 +1,14 @@
 """The note that turns a re-review into a review of what changed since the last one.
 
-The workflow writes previous-head.txt and delta.patch into the review input only when the
-tickr-merge App reviewed an earlier head of the pull request (approved it, or recorded that changes
-were requested) against the base branch the pull request still has, and that head is an ancestor
-of the current one. A changed base (edited, or retargeted when a stacked base branch is deleted),
-a force push, or any failure gives a full review. Only the App's own reviews count:
-no workflow or person can post as it, so the record cannot be forged by a branch. The full diff and
-the full list of changed files stay in the input, and the model is chosen from all of them; the
-note only narrows where the review spends its reading.
+The workflow writes previous-head.txt and delta.patch into the review input only when the tickr-
+merge App reviewed an earlier head of the pull request (approved it, or recorded that changes were
+requested), the pull request still has the base branch of that review, the current merge base is
+that review's merge base or descends from it, and that head is an ancestor of the current one. A
+changed base branch (edited, or retargeted when a stacked base branch is deleted), a base branch
+rewritten under its name, a force push of the head, or any failure gives a full review. Only the
+App's own reviews count: no workflow or person can post as it, so the record cannot be forged by a
+branch. The full diff and the full list of changed files stay in the input, and the model is chosen
+from all of them; the note only narrows where the review spends its reading.
 
 Kept apart from claude_review.py, with the standard library only, so that
 test_claude_review_delta.py can check it without the Claude Agent SDK installed.
