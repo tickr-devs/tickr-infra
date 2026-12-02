@@ -161,7 +161,10 @@ async function telegram(text) {
   const answer = await fetch(`${TELEGRAM_URL}${values[TELEGRAM_TOKEN]}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: values[TELEGRAM_CHAT], text }),
+    // No link preview: the text names tickr.bot, which Telegram would turn into a site card.
+    body: JSON.stringify({
+      chat_id: values[TELEGRAM_CHAT], text, link_preview_options: { is_disabled: true },
+    }),
     signal: AbortSignal.timeout(deadline()),
   });
   return `telegram ${answer.status}`;
