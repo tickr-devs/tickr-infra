@@ -46,6 +46,11 @@ name: claude-review
 #   review has finished, in a separate job that runs no third-party Python. A queue entry or
 #   approval made with the workflow's own token would not start the queue's CI runs or count as a
 #   review. Without TICKR_MERGE_APP_ID that job fails and says so; nothing is queued.
+# - That job runs in the environment `claude-review` of the pull request's repository, whose
+#   deployment branch policy allows only `main` and which holds TICKR_MERGE_APP_KEY. For
+#   pull_request_target the environment is checked against the base branch, so a run for a pull
+#   request into any other branch (whose workflow files its author could have edited) never gets
+#   the key. An environment secret takes precedence over a secret the caller passes.
 # - Turning auto-merge off and resolving review threads need contents: write, so each runs in
 #   its own job with no checkout and no third-party code.
 on:
@@ -56,8 +61,10 @@ on:
   workflow_call:
     secrets:
       TICKR_MERGE_APP_KEY:
-        description: Private key of the tickr-merge GitHub App, used only by the queue job.
-        required: true
+        description: >-
+          Private key of the tickr-merge GitHub App. Not required: the queue job reads it from
+          the caller's environment claude-review, which takes precedence over this.
+        required: false
 # The workflow token can do nothing by default; each job asks for what it needs.
 permissions: {}
 jobs:
@@ -311,6 +318,8 @@ jobs:
       group: claude-review-queue-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     permissions: {}
+    # Only main may use this environment, and only it holds the App key (see Safety).
+    environment: claude-review
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
