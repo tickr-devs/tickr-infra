@@ -39,7 +39,8 @@ name: claude-review
 # - Claude runs in .github/scripts/claude_review.py with reads limited to review/ (a PreToolUse
 #   hook denies every other path and tool), no shell, no network tools and no GitHub token in its
 #   environment. Every symlink in the head is removed first, so no search can walk out of
-#   review/. It can only record line comments and return a verdict; this workflow posts them.
+#   review/. It can only record line comments, replies in this workflow's own open review
+#   threads and a verdict; this workflow posts them.
 # - The Claude API is reached through workload identity federation (the job's OIDC token is
 #   exchanged for a short-lived Claude API token); no API key is stored in GitHub. The rule,
 #   service account, workspace and organization below are identifiers, not secrets: the rule
@@ -171,6 +172,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: review
+        # bash -eo pipefail: a gh call that fails inside a pipeline fails the step, so a failed
+        # read never becomes an empty comments.json or open-threads.json.
+        shell: bash
         run: |
           mkdir -p "$REVIEW_DIR"
           # The base branch's rules; a change to CLAUDE.md in the head is reviewed, not obeyed.
