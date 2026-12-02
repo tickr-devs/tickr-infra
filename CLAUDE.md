@@ -24,6 +24,6 @@ Terraform of the Tickr servers (bot, web, account settings). Split out of tickr-
 
 - Work on a branch, open a pull request, keep it small. The `claude-review` workflow reviews
   every head of a non-draft pull request from a branch of this repository and, when it approves,
-  approves and queues that head; threads never merge or queue their own pull requests.
+  approves and queues that head; agent sessions never merge or queue their own pull requests.
 - Releases: Actions > release after each apply (semver tag), so the tag says what runs in AWS.
 - Write code, comments, commits and docs in English. The owner reads Russian in chat.
