@@ -172,13 +172,54 @@ each run makes a new snapshot and a new disk.
   forwards the original Host, so the API's `remote_hosts_file` (in the data folder) must list
   the domain, as it lists the Tailscale name on the Mac. Installed but off, with port 443 closed,
   until the API is exposed (below).
-- `tickr-heartbeat` with a one-minute timer: one CloudWatch point (`Tickr/Bot` `Heartbeat`) while
-  the server and its local API answer. Alarm `tickr-bot-heartbeat` mails the owner after
-  `heartbeat_missing_minutes` without one.
+- `tickr-heartbeat` with a 10-second timer (`heartbeat_seconds`): one high-resolution CloudWatch
+  point (`Tickr/Bot` `Heartbeat`) while the server and its local API answer, and the copy of the
+  off-server alarm's file (below). Alarm `tickr-bot-heartbeat` fires after
+  `heartbeat_missing_seconds` without a single point.
 
 Caddy and the heartbeat read `/srv/tickr/etc/ports.env` (`TICKR_API_PORT`,
 `TICKR_API_REMOTE_PORT`), which `render-systemd` writes from `config/bot.toml` on the first
 deploy, so the ports have one source. Until then both fail and the heartbeat alarm is on.
+
+## Off-server alarm
+
+Nothing on a server that is down can tell anyone, so when `tickr-bot-heartbeat` fires, AWS does:
+it mails the owner (SNS), and the function `tickr-bot-offsite-alarm` (`offsite.tf`,
+`offsite/index.mjs`) sends a Telegram message, an alert push to every device and, while a Live
+Activity is live, its red "Bot silent" alarm. What it sends is the bot watchdog's file
+(tickr-bot `[offsite_alarm]`, `runtime/offsite.py`): the texts and one ready push per device
+token, no credential. `tickr-heartbeat` copies it to the bucket `tickr-bot-offsite-<account>`
+when it changed, with curl signing the request (the AWS CLI is too heavy every 10 seconds; the
+role's credentials reach curl on stdin, never on its command line). The function reads
+`tickr-bot/apns` and its own `tickr-bot/offsite-telegram`, never `tickr-bot/env`. It sends no
+push from a file whose `written_at` is more than `offsite_max_age_seconds` old (the watchdog
+stopped before the server, so its tokens may be stale; Telegram still goes out) and skips a token
+past its `expires_at`. When the server
+answers again, the bot's next Live Activity push puts the card back by itself.
+
+Cost: about $0.30 a month for the high-resolution alarm, $0.40 for the Telegram secret, about
+$0.22 for the bucket's writes (at most one a minute); the rest is inside the free tier.
+
+Rollout on the server already running, in this order, so the 60-second alarm never watches the
+old one-point-a-minute heartbeat:
+
+1. Before the apply, install the new `tickr-heartbeat`, `tickr-heartbeat.service` and
+   `tickr-heartbeat.timer` through SSM, then `systemctl daemon-reload && systemctl restart
+   tickr-heartbeat.timer`. With no `offsite.env` yet it sends only the metric, which the current
+   role already allows.
+2. Apply.
+3. Fill the Telegram secret from the Mac with the same two values as in `tickr-bot/env`
+   (`TICKR_TELEGRAM_BOT_TOKEN`, `TICKR_TELEGRAM_CHAT_ID`), the same way as the other secrets
+   (never on a command line that is logged).
+4. Write `/srv/tickr/etc/offsite.env` (`TICKR_OFFSITE_BUCKET`, `TICKR_OFFSITE_FILE`,
+   `TICKR_OFFSITE_MAX_BYTES`, as `user-data.sh` does) through SSM; the next point copies the file.
+
+The heartbeat reads the file as the `tickr` account (a link in the data folder reaches nothing
+root-only) and refuses one over `offsite_max_bytes`.
+
+Test: `aws cloudwatch set-alarm-state --alarm-name tickr-bot-heartbeat --state-value ALARM
+--state-reason test` sends everything once (the next points put the alarm back to OK); the
+function's log `/aws/lambda/tickr-bot-offsite-alarm` shows one line of counts and statuses.
 
 ## Expose the API
 

@@ -18,6 +18,11 @@ output "apns_secret" {
   value       = aws_secretsmanager_secret.bot_apns.name
 }
 
+output "offsite_telegram_secret" {
+  description = "Secrets Manager secret the owner fills with the off-server alarm's Telegram variables (README, Off-server alarm)."
+  value       = aws_secretsmanager_secret.offsite_telegram.name
+}
+
 output "image_repository" {
   description = "Registry the server pulls the release image from (tag = commit)."
   value       = aws_ecr_repository.bot.repository_url

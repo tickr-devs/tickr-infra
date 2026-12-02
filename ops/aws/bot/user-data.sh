@@ -49,26 +49,29 @@ mountpoint -q /srv/tickr/data || mount /srv/tickr/data
 chown tickr:tickr /srv/tickr/data
 chmod 700 /srv/tickr/data
 
-# Runtime files (files/ in the repo).
-put() { echo "$2" | base64 -d | gunzip > "$1"; chmod "$3" "$1"; }
-put /usr/local/bin/tickr-secrets '${files["tickr-secrets"]}' 755
-put /etc/systemd/system/tickr-secrets.service '${files["tickr-secrets.service"]}' 644
-put /usr/local/bin/tickr-heartbeat '${files["tickr-heartbeat"]}' 755
-put /usr/local/bin/tickr-image-pull '${files["tickr-image-pull"]}' 755
-put /etc/systemd/system/tickr-heartbeat.service '${files["tickr-heartbeat.service"]}' 644
-put /etc/systemd/system/tickr-heartbeat.timer '${files["tickr-heartbeat.timer"]}' 644
-put /etc/caddy/Caddyfile '${files["Caddyfile"]}' 644
+# Runtime files (files/ in the repo): one gzipped bundle (main.tf), each file after a line
+# "#==> NAME", unpacked to /run/tickr-files and installed from there.
+install -d -m 700 /run/tickr-files
+echo '${files}' | base64 -d | gunzip | awk '/^#==> /{f="/run/tickr-files/" $2; next} {print > f}'
+put() { install -m "$3" "/run/tickr-files/$2" "$1"; }
+put /usr/local/bin/tickr-secrets tickr-secrets 755
+put /etc/systemd/system/tickr-secrets.service tickr-secrets.service 644
+put /usr/local/bin/tickr-heartbeat tickr-heartbeat 755
+put /usr/local/bin/tickr-image-pull tickr-image-pull 755
+put /etc/systemd/system/tickr-heartbeat.service tickr-heartbeat.service 644
+put /etc/systemd/system/tickr-heartbeat.timer tickr-heartbeat.timer 644
+put /etc/caddy/Caddyfile Caddyfile 644
 install -d /etc/systemd/system/caddy.service.d
-put /etc/systemd/system/caddy.service.d/tickr.conf '${files["caddy-tickr.conf"]}' 644
-put /etc/systemd/system/tickr-imds-block.service '${files["tickr-imds-block.service"]}' 644
-put /usr/local/bin/tickr-auth-setup '${files["tickr-auth-setup"]}' 755
-put /usr/local/bin/tickr-auth-firewall '${files["tickr-auth-firewall"]}' 755
-put /etc/systemd/system/tickr-auth-firewall.service '${files["tickr-auth-firewall.service"]}' 644
-put /etc/systemd/system/tickr-auth-guard.service '${files["tickr-auth-guard.service"]}' 644
-put /etc/systemd/system/tickr-auth-guard.timer '${files["tickr-auth-guard.timer"]}' 644
-put /etc/systemd/system/tickr-auth-secrets.service '${files["tickr-auth-secrets.service"]}' 644
+put /etc/systemd/system/caddy.service.d/tickr.conf caddy-tickr.conf 644
+put /etc/systemd/system/tickr-imds-block.service tickr-imds-block.service 644
+put /usr/local/bin/tickr-auth-setup tickr-auth-setup 755
+put /usr/local/bin/tickr-auth-firewall tickr-auth-firewall 755
+put /etc/systemd/system/tickr-auth-firewall.service tickr-auth-firewall.service 644
+put /etc/systemd/system/tickr-auth-guard.service tickr-auth-guard.service 644
+put /etc/systemd/system/tickr-auth-guard.timer tickr-auth-guard.timer 644
+put /etc/systemd/system/tickr-auth-secrets.service tickr-auth-secrets.service 644
 install -d /etc/systemd/system/docker.service.d
-put /etc/systemd/system/docker.service.d/tickr.conf '${files["docker-tickr.conf"]}' 644
+put /etc/systemd/system/docker.service.d/tickr.conf docker-tickr.conf 644
 # The service account's uid, for tickr-imds-block.service (not a secret).
 echo "TICKR_SERVICE_UID=${service_uid}" > /srv/tickr/etc/uid.env
 chmod 644 /srv/tickr/etc/uid.env
@@ -79,9 +82,12 @@ printf 'TICKR_AUTH_UID=%s\nTICKR_AUTH_PORT=%s\nTICKR_AUTH_REVOKE_PORT=%s\n' \
 chmod 644 /srv/tickr/etc/auth.env
 echo "TICKR_DOMAIN=${bot_domain}" > /srv/tickr/etc/domain.env
 chmod 644 /srv/tickr/etc/domain.env
-# Region for the AWS CLI in tickr-secrets, tickr-heartbeat and tickr-auth-guard, so it never depends on a lookup.
+# Region for tickr-secrets, tickr-heartbeat and tickr-auth-guard, so it never depends on a lookup.
 echo "AWS_DEFAULT_REGION=${region}" > /srv/tickr/etc/aws.env
 chmod 644 /srv/tickr/etc/aws.env
+# tickr-heartbeat's off-server alarm copy (offsite.tf).
+printf 'TICKR_OFFSITE_BUCKET=%s\nTICKR_OFFSITE_FILE=%s\nTICKR_OFFSITE_MAX_BYTES=%s\n' \
+  "${offsite_bucket}" "${offsite_file}" ${offsite_max_bytes} > /srv/tickr/etc/offsite.env
 # Where release images come from (not a secret); tickr-image-pull and deploy-server.sh read it.
 echo "TICKR_IMAGE_REPOSITORY=${image_repository}" > /srv/tickr/etc/registry.env
 chmod 644 /srv/tickr/etc/registry.env

@@ -5,6 +5,8 @@
 *.tfstate.*
 *.tfplan
 crash.log
+# The off-server alarm function's zip, built by terraform from ops/aws/bot/offsite/.
+.build/
 # Values passed at apply time (personal data such as alert_email).
 *.tfvars
 !example.tfvars

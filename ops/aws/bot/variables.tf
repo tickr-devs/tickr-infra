@@ -46,10 +46,94 @@ variable "bot_domain" {
   default     = "api.tickr.bot"
 }
 
-variable "heartbeat_missing_minutes" {
-  description = "Minutes without a heartbeat point before the tickr-bot-heartbeat alarm mails the owner (one point a minute is sent)."
+variable "heartbeat_seconds" {
+  description = "Period of the tickr-bot-heartbeat alarm in seconds. The server sends a high-resolution point every 10 seconds (files/tickr-heartbeat.timer), which fills a period of either value CloudWatch takes for a high-resolution alarm, 10 or 30."
   type        = number
-  default     = 5
+  default     = 10
+  validation {
+    condition     = contains([10, 30], var.heartbeat_seconds)
+    error_message = "heartbeat_seconds must be 10 or 30 (CloudWatch high-resolution alarm periods)."
+  }
+}
+
+variable "heartbeat_missing_seconds" {
+  description = "Seconds without a single heartbeat point before the tickr-bot-heartbeat alarm fires (mail, and the off-server alarm's Telegram message and pushes): tickr-bot [runtime] watchdog_status_stale_seconds, the watchdog's measure of a silent bot (CI job server-uids compares them). A positive multiple of heartbeat_seconds; one late point never fires it."
+  type        = number
+  default     = 60
+  validation {
+    condition     = var.heartbeat_missing_seconds > 0 && var.heartbeat_missing_seconds % var.heartbeat_seconds == 0
+    error_message = "heartbeat_missing_seconds must be a positive multiple of heartbeat_seconds."
+  }
+}
+
+variable "offsite_alarm_file" {
+  description = "Name of the off-server alarm's file in the bot's data folder (/srv/tickr/data), and of its copy in the offsite bucket: tickr-bot config/bot.toml [offsite_alarm] file (CI job server-uids compares them). A plain file name: it goes into an IAM resource, a shell line and a path root reads."
+  type        = string
+  default     = "offsite-alarm.json"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-][A-Za-z0-9._-]*$", var.offsite_alarm_file))
+    error_message = "offsite_alarm_file must be a plain file name (letters, digits, '.', '_', '-'; not starting with '.')."
+  }
+}
+
+variable "offsite_max_bytes" {
+  description = "Largest off-server alarm file in bytes the heartbeat copies to the bucket (files/tickr-heartbeat); a larger one is refused and journaled. The file holds about 1 KB per device and, while a Live Activity is live, its last content: well under this."
+  type        = number
+  default     = 65536
+  validation {
+    condition     = var.offsite_max_bytes > 0 && floor(var.offsite_max_bytes) == var.offsite_max_bytes
+    error_message = "offsite_max_bytes must be a positive whole number."
+  }
+}
+
+variable "offsite_refresh_seconds" {
+  description = "Seconds after which the bot's watchdog rewrites an unchanged off-server alarm file, so its written_at stays fresh: tickr-bot config/bot.toml [offsite_alarm] refresh_seconds (CI job server-uids compares them). Read here only to check offsite_max_age_seconds."
+  type        = number
+  default     = 60
+}
+
+variable "offsite_fallback_text" {
+  description = "Telegram text the off-server alarm function sends when the bucket holds no readable file (the server never wrote one): the bot's own text is in the file otherwise."
+  type        = string
+  default     = "Tickr server silent: no heartbeat from the bot server. Check it in AWS."
+}
+
+variable "offsite_max_age_seconds" {
+  description = "Oldest off-server alarm file, in seconds since its written_at, whose pushes the function still sends; older (the watchdog stopped before the server) sends Telegram only. Above offsite_refresh_seconds plus heartbeat_missing_seconds (checked) plus the copy's few seconds, so a file from a watchdog that ran until the server died is always fresh enough."
+  type        = number
+  default     = 300
+  validation {
+    condition     = var.offsite_max_age_seconds > var.offsite_refresh_seconds + var.heartbeat_missing_seconds
+    error_message = "offsite_max_age_seconds must be above offsite_refresh_seconds plus heartbeat_missing_seconds."
+  }
+}
+
+variable "offsite_send_seconds" {
+  description = "Deadline in seconds for each call the off-server alarm function makes (the S3 read with its body, each secret read, the Telegram call, each APNs push); a call past it is logged as a timeout, never retried. A run makes at most three in a row (S3, then a secret, then Telegram or the pushes), so three of them must stay below offsite_timeout_seconds for the run to end with its log line."
+  type        = number
+  default     = 8
+  validation {
+    condition     = var.offsite_send_seconds > 0 && var.offsite_send_seconds * 3 < var.offsite_timeout_seconds
+    error_message = "offsite_send_seconds must be positive and three of it below offsite_timeout_seconds."
+  }
+}
+
+variable "offsite_timeout_seconds" {
+  description = "Seconds the off-server alarm function may run: the S3 read, then Telegram and the pushes at once (each a secret read and its calls), each call within offsite_send_seconds."
+  type        = number
+  default     = 30
+}
+
+variable "offsite_memory_mb" {
+  description = "Memory of the off-server alarm function in MB, the smallest Lambda size; it holds one small JSON file."
+  type        = number
+  default     = 128
+}
+
+variable "offsite_log_days" {
+  description = "Days the off-server alarm function's log lines (counts, HTTP statuses, Apple's reason words; never a token or text) are kept."
+  type        = number
+  default     = 30
 }
 
 variable "service_uid" {

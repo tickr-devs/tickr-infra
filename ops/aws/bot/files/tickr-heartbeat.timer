@@ -1,9 +1,9 @@
 [Unit]
-Description=Tickr: off-server heartbeat every minute
+Description=Tickr: off-server heartbeat every 10 seconds
 
 [Timer]
-OnCalendar=*-*-* *:*:00
-AccuracySec=5s
+OnCalendar=*-*-* *:*:00/10
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
