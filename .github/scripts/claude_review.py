@@ -27,7 +27,7 @@ complete inventory of critical code.
 
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
 a summary, the line comments, the ids of earlier comments the head fixes ("resolved"), the model
-and why it was chosen, and the run's cost; the workflow posts it.
+and why it was chosen, and the run's cost and tokens; the workflow posts it.
 
 The Claude API is reached through workload identity federation: the job's GitHub OIDC token,
 kept fresh in a file because it expires after five minutes, is exchanged by the SDK for a
@@ -59,6 +59,7 @@ from claude_agent_sdk import (
 )
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import choose, load_patterns
+from claude_review_usage import total_tokens
 
 # The model that reviews a pull request touching trading-critical, sign-in, startup, secrets or
 # review code.
@@ -298,6 +299,8 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
         "route": route,
         "cost_usd": (result.total_cost_usd or 0.0) + triage_cost,
         "turns": result.num_turns,
+        # The triage's and the review's tokens (last_result holds both runs), or None.
+        "tokens": total_tokens([r.usage for r in last_result]),
     }
 
 

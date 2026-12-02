@@ -220,7 +220,14 @@ jobs:
             changes) title="Changes requested" ;;
             *) echo "unknown verdict: $verdict"; exit 1 ;;
           esac
-          cost=$(jq -r .cost_usd "$result")
+          # Rounded to cents.
+          cost=$(jq -r '.cost_usd * 100 | round / 100' "$result")
+          # Tokens of the triage and the review together: new input, written to the prompt
+          # cache, read from the cache, output. "not reported" when the SDK did not give them.
+          tokens=$(jq -r 'if .tokens == null then "tokens not reported" else .tokens
+            | "tokens: input \(.input_tokens), cache write \(.cache_creation_input_tokens),"
+              + " cache read \(.cache_read_input_tokens), output \(.output_tokens)" end' \
+            "$result")
           turns=$(jq -r .turns "$result")
           model=$(jq -r .model "$result")
           route=$(jq -r .route "$result")
@@ -231,7 +238,7 @@ jobs:
 
           $(jq -r .summary "$result")
 
-          <sub>.github/workflows/claude-review.yml · $model ($route) · $turns turns · cost \$$cost</sub>"
+          <sub>.github/workflows/claude-review.yml · $model ($route) · $turns turns · cost \$$cost · $tokens</sub>"
           # On "changes", one review with every line comment; a comment on a line outside the diff
           # makes GitHub refuse the whole review, so then the comments go into the body instead.
           # An approval opens no threads: any notes go into the body.
