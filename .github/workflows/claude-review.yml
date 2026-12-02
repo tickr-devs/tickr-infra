@@ -437,4 +437,13 @@ jobs:
           record="$record against $BASE_REF@$MERGE_BASE."
           gh api "repos/$GH_REPO/pulls/$PR/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" \
             -f body="$record" --silent
-          gh pr merge "$PR" --auto --match-head-commit "$HEAD_SHA"
+          # A push between the check above and this call makes GitHub refuse the head; that is
+          # "not queued" (the new head gets its own review), not a failure. Any other refusal fails.
+          if ! gh pr merge "$PR" --auto --match-head-commit "$HEAD_SHA"; then
+            current=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)
+            if [ "$current" != "$HEAD_SHA" ]; then
+              echo "head moved from $HEAD_SHA to $current; not queued"
+              exit 0
+            fi
+            exit 1
+          fi
