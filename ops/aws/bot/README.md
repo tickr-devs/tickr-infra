@@ -208,9 +208,11 @@ old one-point-a-minute heartbeat:
    tickr-heartbeat.timer`. With no `offsite.env` yet it sends only the metric, which the current
    role already allows.
 2. Apply.
-3. Fill the Telegram secret from the Mac with the same two values as in `tickr-bot/env`
-   (`TICKR_TELEGRAM_BOT_TOKEN`, `TICKR_TELEGRAM_CHAT_ID`), the same way as the other secrets
-   (never on a command line that is logged).
+3. Fill the Telegram secret from the server, which alone can read `tickr-bot/env` (its role may
+   write `tickr-bot/offsite-telegram`, never read it). Through SSM, as root: read the two values
+   `TICKR_TELEGRAM_BOT_TOKEN` and `TICKR_TELEGRAM_CHAT_ID` from `/run/tickr/env`, build the JSON
+   with `jq` and pass it to `aws secretsmanager put-secret-value --secret-string
+   file:///dev/stdin`, never on a command line or in the output.
 4. Write `/srv/tickr/etc/offsite.env` (`TICKR_OFFSITE_BUCKET`, `TICKR_OFFSITE_FILE`,
    `TICKR_OFFSITE_MAX_BYTES`, as `user-data.sh` does) through SSM; the next point copies the file.
 

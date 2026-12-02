@@ -163,6 +163,13 @@ data "aws_iam_policy_document" "bot" {
     actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
     resources = ["*"]
   }
+  # The Telegram values of the off-server alarm (offsite.tf) are the bot's own, which only this
+  # server can read: it writes them into that secret once (README), and can read it back never.
+  statement {
+    sid       = "FillOffsiteTelegram"
+    actions   = ["secretsmanager:PutSecretValue"]
+    resources = [aws_secretsmanager_secret.offsite_telegram.arn]
+  }
   # The heartbeat copies the off-server alarm's file (offsite.tf), one object only.
   statement {
     sid       = "OffsiteFile"
