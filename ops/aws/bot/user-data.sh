@@ -82,6 +82,9 @@ chmod 644 /srv/tickr/etc/domain.env
 # Region for the AWS CLI in tickr-secrets, tickr-heartbeat and tickr-auth-guard, so it never depends on a lookup.
 echo "AWS_DEFAULT_REGION=${region}" > /srv/tickr/etc/aws.env
 chmod 644 /srv/tickr/etc/aws.env
+# tickr-heartbeat's off-server alarm copy (offsite.tf).
+printf 'TICKR_OFFSITE_BUCKET=%s\nTICKR_OFFSITE_FILE=%s\n' "${offsite_bucket}" "${offsite_file}" \
+  > /srv/tickr/etc/offsite.env
 # Where release images come from (not a secret); tickr-image-pull and deploy-server.sh read it.
 echo "TICKR_IMAGE_REPOSITORY=${image_repository}" > /srv/tickr/etc/registry.env
 chmod 644 /srv/tickr/etc/registry.env

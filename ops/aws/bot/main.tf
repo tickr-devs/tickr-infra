@@ -87,9 +87,29 @@ resource "aws_secretsmanager_secret" "bot_apns" {
   description = "Tickr bot Apple push key variables, JSON object of NAME to value; read only by the bot server role"
 }
 
+# The same deny as tickr-bot/env, with the off-server alarm function (offsite.tf) as a second
+# reader: it signs its pushes with this key. It never reads tickr-bot/env.
+data "aws_iam_policy_document" "bot_apns" {
+  statement {
+    sid       = "OnlyTheServerAndTheAlarmRead"
+    effect    = "Deny"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "ArnNotEquals"
+      variable = "aws:PrincipalArn"
+      values   = [aws_iam_role.bot.arn, aws_iam_role.offsite.arn]
+    }
+  }
+}
+
 resource "aws_secretsmanager_secret_policy" "bot_apns" {
   secret_arn = aws_secretsmanager_secret.bot_apns.arn
-  policy     = data.aws_iam_policy_document.bot_env.json
+  policy     = data.aws_iam_policy_document.bot_apns.json
 }
 
 # tickr-auth's credential variables (its grant signing key, data key, revoke token) as one JSON
@@ -142,6 +162,12 @@ data "aws_iam_policy_document" "bot" {
     effect    = "Deny"
     actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
     resources = ["*"]
+  }
+  # The heartbeat copies the off-server alarm's file (offsite.tf), one object only.
+  statement {
+    sid       = "OffsiteFile"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.offsite.arn}/${local.offsite_object}"]
   }
   # The off-server heartbeat and tickr-auth's guard alert write one metric namespace only.
   statement {
@@ -298,6 +324,8 @@ resource "aws_instance" "bot" {
     auth_port        = var.auth_port
     auth_revoke_port = var.auth_revoke_port
     auth_volume_id   = aws_ebs_volume.auth.id
+    offsite_bucket   = local.offsite_bucket
+    offsite_file     = var.offsite_alarm_file
     # Runtime files (files/), passed as base64 so the template never interprets their text.
     # Each one gzipped before base64: base64 of plain text barely compresses in the outer gzip, so
     # this keeps the whole under EC2's limit (user-data.sh's put() unpacks them).
@@ -442,18 +470,19 @@ resource "aws_cloudwatch_metric_alarm" "cpu_surplus_charged" {
 
 # --- Off-server heartbeat -------------------------------------------------------------------
 
-# The server sends one point a minute while it and its local API answer (files/tickr-heartbeat).
-# No point for 5 minutes = the server is down, hung or cut off: mail the owner. The bot's own
-# watchdog runs on this server and cannot report that. Missing data counts as breaching, so a
-# server that never started sending alarms too.
+# The server sends a high-resolution point every heartbeat_seconds while it and its local API
+# answer (files/tickr-heartbeat). No point at all for heartbeat_missing_seconds = the server is
+# down, hung or cut off: mail the owner, and the off-server alarm (offsite.tf) sends Telegram and
+# the pushes. The bot's own watchdog runs on this server and cannot report that. Missing data
+# counts as breaching, so a server that never started sending alarms too.
 resource "aws_cloudwatch_metric_alarm" "heartbeat" {
   alarm_name          = "tickr-bot-heartbeat"
-  alarm_description   = "Bot server: no heartbeat for 5 minutes (server or its API down, hung or cut off)"
+  alarm_description   = "Bot server: no heartbeat for ${var.heartbeat_missing_seconds} seconds (server or its API down, hung or cut off)"
   namespace           = "Tickr/Bot"
   metric_name         = "Heartbeat"
   statistic           = "SampleCount"
-  period              = 60
-  evaluation_periods  = var.heartbeat_missing_minutes
+  period              = var.heartbeat_seconds
+  evaluation_periods  = var.heartbeat_missing_seconds / var.heartbeat_seconds
   threshold           = 1
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"

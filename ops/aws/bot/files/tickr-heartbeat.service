@@ -5,4 +5,5 @@ Description=Tickr: off-server heartbeat (CloudWatch Tickr/Bot Heartbeat)
 Type=oneshot
 EnvironmentFile=/srv/tickr/etc/aws.env
 EnvironmentFile=/srv/tickr/etc/ports.env
+EnvironmentFile=-/srv/tickr/etc/offsite.env
 ExecStart=/usr/local/bin/tickr-heartbeat

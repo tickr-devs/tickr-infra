@@ -46,10 +46,46 @@ variable "bot_domain" {
   default     = "api.tickr.bot"
 }
 
-variable "heartbeat_missing_minutes" {
-  description = "Minutes without a heartbeat point before the tickr-bot-heartbeat alarm mails the owner (one point a minute is sent)."
+variable "heartbeat_seconds" {
+  description = "Seconds between heartbeat points (files/tickr-heartbeat.timer sends one this often; the metric is high resolution) and the period of the tickr-bot-heartbeat alarm. CloudWatch takes 10 or 30 for a high-resolution alarm. Must equal the timer's OnCalendar step."
   type        = number
-  default     = 5
+  default     = 10
+}
+
+variable "heartbeat_missing_seconds" {
+  description = "Seconds without a single heartbeat point before the tickr-bot-heartbeat alarm fires (mail, and the off-server alarm's Telegram message and pushes): the same as the bot watchdog's measure of a silent bot ([runtime] watchdog_status_stale_seconds). A multiple of heartbeat_seconds; one late point never fires it."
+  type        = number
+  default     = 60
+}
+
+variable "offsite_alarm_file" {
+  description = "Name of the off-server alarm's file in the bot's data folder (/srv/tickr/data), and of its copy in the offsite bucket: tickr-bot config/bot.toml [offsite_alarm] file. Change both together."
+  type        = string
+  default     = "offsite-alarm.json"
+}
+
+variable "offsite_fallback_text" {
+  description = "Telegram text the off-server alarm function sends when the bucket holds no readable file (the server never wrote one): the bot's own text is in the file otherwise."
+  type        = string
+  default     = "Tickr server silent: no heartbeat from the bot server. Check it in AWS."
+}
+
+variable "offsite_timeout_seconds" {
+  description = "Seconds the off-server alarm function may run: one Telegram call and one HTTP/2 connection per APNs host with a push per device, each a fraction of a second."
+  type        = number
+  default     = 30
+}
+
+variable "offsite_memory_mb" {
+  description = "Memory of the off-server alarm function in MB, the smallest Lambda size; it holds one small JSON file."
+  type        = number
+  default     = 128
+}
+
+variable "offsite_log_days" {
+  description = "Days the off-server alarm function's log lines (counts, HTTP statuses, Apple's reason words; never a token or text) are kept."
+  type        = number
+  default     = 30
 }
 
 variable "service_uid" {
