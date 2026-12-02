@@ -35,6 +35,7 @@ getent group tickr-auth >/dev/null || groupadd --gid "$uid" tickr-auth
 id tickr-auth >/dev/null 2>&1 || useradd --uid "$uid" --gid "$uid" --no-create-home \
   --home-dir /nonexistent --shell /usr/sbin/nologin tickr-auth
 [ "$(id -u tickr-auth)" = "$uid" ] || { echo "tickr-auth-setup: account tickr-auth has another uid" >&2; exit 1; }
+[ "$(id -g tickr-auth)" = "$uid" ] || { echo "tickr-auth-setup: account tickr-auth has another group" >&2; exit 1; }
 if id -nG tickr-auth | tr ' ' '\n' | grep -qx docker; then
   echo "tickr-auth-setup: tickr-auth is in the docker group" >&2
   exit 1
@@ -50,7 +51,7 @@ iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$uid" -j REJECT 2>/d
 
 install -d -m 755 -o root -g root /srv/tickr/auth /srv/tickr/auth/etc
 bot_gid=$(id -g tickr 2>/dev/null) || { echo "tickr-auth-setup: the bot account tickr is missing" >&2; exit 1; }
-[ "$bot_gid" != "$uid" ] || { echo "tickr-auth-setup: the bot's group is tickr-auth's" >&2; exit 1; }
+[ "$bot_gid" != "$(id -g tickr-auth)" ] || { echo "tickr-auth-setup: the bot's group is tickr-auth's" >&2; exit 1; }
 install -d -m 2750 -o tickr-auth -g "$bot_gid" /srv/tickr/auth/sync
 # install -d leaves an existing folder's owner and mode alone on some versions: set them anyway
 # (chown clears setgid, so the mode comes after it).
