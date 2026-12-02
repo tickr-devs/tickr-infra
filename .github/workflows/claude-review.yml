@@ -11,8 +11,9 @@ name: claude-review
 # .github/scripts/claude_review.py for how the model is chosen). Each run first turns auto-merge
 # off, so a head pushed after an approval never merges unreviewed; only an approval of that exact
 # head turns it back on. A "changes" verdict also dismisses the App's earlier approvals. Drafts
-# are skipped. A head reviewed before by the same model gets a review of only the changes since
-# the last review, plus the earlier comments; any other review covers the whole pull request.
+# are skipped. When an earlier commit of the pull request was reviewed by the same model against
+# the same base and merge base, the new head gets a review of only the changes since then, plus
+# the earlier comments; any other review covers the whole pull request.
 #
 # Safety:
 # - The trigger is `pull_request_target`, so this workflow, the review script and its
@@ -86,8 +87,9 @@ jobs:
       group: claude-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     # Read the code; write review comments; request the OIDC token that the Claude API federation
-    # exchanges. Nothing else.
+    # exchanges; read earlier runs' logs for the record of the last review. Nothing else.
     permissions:
+      actions: read
       contents: read
       pull-requests: write
       id-token: write
@@ -105,6 +107,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
       # Inside review/, the only place Claude may read (paths relative to review/).
       REVIEW_DIR: input
     steps:
@@ -145,16 +149,30 @@ jobs:
           # Every changed path, with the old name of a renamed file, for the model choice.
           gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$REVIEW_DIR/files.txt"
-          # The last review this workflow posted: its commit and its model (from the footer;
-          # null for a footer without one). With delta.patch, the changes from that commit to
-          # the head, written only when the head is strictly ahead of it (no rebase or force
-          # push), the same model reviews only what changed (see claude_review_delta.py).
-          gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews?per_page=100" \
-            --jq '.[] | select(.user.login == "github-actions[bot]"
-              and (.body | startswith("**Claude review")))
-              | {commit: .commit_id,
-                 model: ((.body | capture("· (?<m>claude-[a-z0-9-]+) \\(") | .m) // null)}' \
-            | jq -s 'last // {}' > "$REVIEW_DIR/previous.json"
+          # The record of the last review (claude_review_delta.py): the log of the newest
+          # successful review job among this workflow's pull_request_target runs on the
+          # branch, which only the base branch's workflow writes. With the current base branch
+          # and merge base, and the changes since the recorded head when the head is strictly
+          # ahead of it (no rebase or force push), it lets the same model review only what
+          # changed. Anything missing gives a full review.
+          echo '{}' > "$REVIEW_DIR/previous.json"
+          for run in $(gh api -X GET "repos/$GH_REPO/actions/workflows/claude-review.yml/runs" \
+              -f event=pull_request_target -f branch="$HEAD_REF" -f per_page=20 \
+              --jq ".workflow_runs[] | select(.event == \"pull_request_target\"
+                and .id != $GITHUB_RUN_ID) | .id"); do
+            job=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '.jobs[]
+              | select(.name == "claude-pr-review" and .conclusion == "success") | .id' | head -n 1)
+            [ -n "$job" ] || continue
+            gh api "repos/$GH_REPO/actions/jobs/$job/logs" \
+              | python3 "$GITHUB_WORKSPACE/.github/scripts/claude_review_delta.py" record "$PR" \
+              > "$REVIEW_DIR/previous.json" || echo '{}' > "$REVIEW_DIR/previous.json"
+            break
+          done
+          # Empty when the comparison fails, which gives a full review.
+          merge_base=$(gh api "repos/$GH_REPO/compare/$BASE_REF...$HEAD_SHA" \
+            --jq .merge_base_commit.sha) || merge_base=""
+          jq -n --arg base "$BASE_REF" --arg merge_base "$merge_base" \
+            '{base: $base, merge_base: $merge_base}' > "$REVIEW_DIR/base.json"
           previous=$(jq -r '.commit // empty' "$REVIEW_DIR/previous.json")
           if [ -n "$previous" ] && [ "$previous" != "$HEAD_SHA" ] \
               && [ "$(gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" --jq .status)" = ahead ] \
@@ -239,6 +257,11 @@ jobs:
               '{commit_id: $sha, event: "COMMENT", body: $body}' \
               | gh api "repos/$GH_REPO/pulls/$PR/reviews" --input - --silent
           fi
+          # The record of this review, read by the next run (claude_review_delta.py). Printed
+          # only once the review is posted, as the one line of this form in the job's log.
+          [[ "$model" =~ ^claude-[a-z0-9-]+$ ]] || { echo "unknown model: $model"; exit 1; }
+          merge_base=$(jq -r .merge_base "$REVIEW_DIR/base.json")
+          echo "claude-review-record pr=$PR head=$HEAD_SHA base=$BASE_REF merge-base=$merge_base model=$model"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           echo "model_name=$model_name" >> "$GITHUB_OUTPUT"
           echo "resolved=$(jq -c '[.resolved[] | select(type == "number")]' "$result")" \

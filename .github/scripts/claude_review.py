@@ -24,10 +24,12 @@ DEFAULT_MODEL: that is the accepted risk. The critical-paths file narrows it: it
 and files where a mistake costs most, as a floor that always gets CRITICAL_MODEL, not as a
 complete inventory of critical code.
 
-A head reviewed before by the same model gets a delta review: the prompt points Claude at
-REVIEW_DIR/delta.patch, the changes since the last review, and the earlier comments, and asks
-it not to review unchanged code again (claude_review_delta.delta_base decides). Any other review
-is a full one, and delta.patch is deleted before it starts.
+A pull request reviewed before at an earlier commit of the same branch history, against the same
+base and merge base, by the same model, gets a delta review: the prompt points Claude at
+REVIEW_DIR/delta.patch, the changes since that review, and at the earlier comments, and asks it
+not to review unchanged code again (claude_review_delta decides and says where the record of the
+earlier review comes from). Any other review is a full one, and delta.patch is deleted before
+it starts.
 
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
 a summary, the line comments, the ids of earlier comments the head fixes ("resolved"), the model
@@ -133,8 +135,9 @@ last_result: list[ResultMessage] = []
 
 
 # Added to the prompt of a delta review (see claude_review_delta).
-DELTA_TASK = """This head was reviewed before, at {since}, by the same model, and that review
-covered the whole pull request up to that commit. {review_dir}/delta.patch holds only the
+DELTA_TASK = """This pull request was reviewed before at {since}, an earlier commit of this head's
+history, by the same model and against the same base, and that review covered the whole pull
+request up to that commit. {review_dir}/delta.patch holds only the
 changes from {since} to this head. Review those changes, and check that each problem raised in
 the earlier reviews in the comments file is fixed or answered. Read diff.patch and the files in
 head/ only as far as the changes and the earlier problems need; do not review again code that did
@@ -308,11 +311,11 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float]:
     return model, reason, triage.total_cost_usd or 0.0
 
 
-def previous_review(review_dir: Path) -> object:
-    """The workflow's record of the last review (commit and model), or None when it is missing
-    or not JSON; delta_base then asks for a full review."""
+def read_json(path: Path) -> object:
+    """A JSON file the workflow wrote, or None when it is missing or not JSON; delta_base then
+    asks for a full review."""
     try:
-        return json.loads((review_dir / "previous.json").read_text("utf-8"))
+        return json.loads(path.read_text("utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -321,7 +324,8 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
     model, route, triage_cost = await choose_model(review_dir)
     delta = review_dir / "delta.patch"
     since = delta_base(
-        previous_review(review_dir), os.environ["HEAD_SHA"], model, delta.is_file()
+        read_json(review_dir / "previous.json"), read_json(review_dir / "base.json"),
+        os.environ["HEAD_SHA"], model, delta.is_file(),
     )
     prompt = context(review_dir)
     if since is None:
@@ -358,7 +362,10 @@ async def main() -> None:
         refresher.cancel()
         token_file.unlink(missing_ok=True)
     (review_dir / "result.json").write_text(json.dumps(outcome))
-    print(f"model {outcome['model']} ({outcome['route']}), "
+    # On one line: the route carries model-written text, which must not start a line of its own
+    # in the job log (see claude_review_delta).
+    route = " ".join(str(outcome["route"]).split())
+    print(f"model {outcome['model']} ({route}), "
           f"verdict {outcome['verdict']}, {len(comments)} line comments, "
           f"{outcome['turns']} turns, cost ${outcome['cost_usd']}")
 
