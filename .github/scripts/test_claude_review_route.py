@@ -122,6 +122,11 @@ class ChooseTest(unittest.TestCase):
         self.assertEqual((decision, calls), ((CRITICAL, "the triage failed"), 1))
         self.assertIn("RuntimeError: network", logged[0])
 
+    def test_a_timed_out_triage_gives_the_critical_model(self) -> None:
+        decision, calls, logged = self.run_choose(SystemExit("the run did not finish within 600 s"))
+        self.assertEqual((decision, calls), ((CRITICAL, "the triage failed"), 1))
+        self.assertIn("did not finish", logged[0])
+
     def test_system_exit_gives_the_critical_model(self) -> None:
         decision, calls, logged = self.run_choose(SystemExit("the run ended without a result"))
         self.assertEqual((decision, calls), ((CRITICAL, "the triage failed"), 1))

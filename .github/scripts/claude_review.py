@@ -69,6 +69,14 @@ CRITICAL_MODEL = "claude-fable-5-2"
 DEFAULT_MODEL = "claude-opus-5-5"
 # The model that decides, for a pull request outside the critical paths, which of the two reviews.
 TRIAGE_MODEL = "claude-opus-5-5"
+# Wall-clock limit of one triage run, in seconds. A triage that has not answered by then counts as
+# failed, so the review goes to CRITICAL_MODEL (claude_review_route.choose).
+TRIAGE_SECONDS = 600
+# Wall-clock limit of one review run, in seconds. Reaching it ends the job with that cause in the
+# log. TRIAGE_SECONDS plus this stays below the review job's timeout-minutes (40) in
+# .github/workflows/claude-review.yml, leaving the rest for checkout and setup, so the script stops
+# itself with a reason before the runner cancels the job without one.
+REVIEW_SECONDS = 1500
 # Seconds between OIDC token refreshes; GitHub's tokens expire after 300 seconds.
 TOKEN_REFRESH_SECONDS = 240
 # The audience the Claude API federation rule expects on the OIDC token.
@@ -209,10 +217,10 @@ def context(review_dir: Path) -> str:
     )
 
 
-async def ask(model: str, prompt: str, schema: dict[str, Any]) -> ResultMessage:
+async def ask(model: str, prompt: str, schema: dict[str, Any], seconds: int) -> ResultMessage:
     """One Claude run with the read-only tools and the line-comment tool; returns its result,
-    or exits when the run fails or returns no structured output. A run has no turn or cost cap:
-    a review that stops halfway is worth nothing, and the job's timeout bounds a stuck run."""
+    or exits when the run fails, returns no structured output or is still running after
+    `seconds`. A run has no turn or cost cap; its wall-clock limit is what bounds a stuck run."""
     options = ClaudeAgentOptions(
         model=model,
         tools=["Read", "Grep", "Glob"],
@@ -227,10 +235,14 @@ async def ask(model: str, prompt: str, schema: dict[str, Any]) -> ResultMessage:
         setting_sources=[],
     )
     result: ResultMessage | None = None
-    async for message in query(prompt=prompt, options=options):
-        if isinstance(message, ResultMessage):
-            result = message
-            last_result.append(message)
+    try:
+        async with asyncio.timeout(seconds):
+            async for message in query(prompt=prompt, options=options):
+                if isinstance(message, ResultMessage):
+                    result = message
+                    last_result.append(message)
+    except TimeoutError:
+        raise SystemExit(f"the run did not finish within {seconds} s; its cost is not known")
     if result is None:
         raise SystemExit("the run ended without a result")
     if result.is_error or not isinstance(result.structured_output, dict):
@@ -251,7 +263,9 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]
     async def triage() -> object:
         called.append(True)
         try:
-            result = await ask(TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK, TRIAGE_SCHEMA)
+            result = await ask(
+                TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK, TRIAGE_SCHEMA, TRIAGE_SECONDS
+            )
         finally:
             # The triage may not leave comments; only the review's count.
             comments.clear()
@@ -280,6 +294,7 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
         model,
         context(review_dir) + delta_note(review_dir) + instructions,
         VERDICT_SCHEMA,
+        REVIEW_SECONDS,
     )
     return {
         "verdict": result.structured_output["verdict"],

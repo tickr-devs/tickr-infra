@@ -113,7 +113,9 @@ jobs:
       id-token: write
     # Pinned: the hashed requirements are built for this image's Python 3.12.
     runs-on: ubuntu-24.04
-    # A hard bound on the job, which stops a stuck run; the review itself has no turn or cost cap.
+    # The last resort: reaching it cancels the job with nothing posted, no cost and no cause in the
+    # log, and skips the resolve and queue jobs. claude_review.py stops a stuck triage
+    # (TRIAGE_SECONDS) or review (REVIEW_SECONDS) earlier, with the cause in the log.
     timeout-minutes: 40
     outputs:
       verdict: ${{ steps.post.outputs.verdict }}
