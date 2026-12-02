@@ -92,7 +92,8 @@ jobs:
       id-token: write
     # Pinned: the hashed requirements are built for this image's Python 3.12.
     runs-on: ubuntu-24.04
-    # A review normally takes 5 to 15 minutes; this bounds a stuck run.
+    # Hang protection only, not a work deadline: a review that is still working is never cut short
+    # by a cost or turn cap, only a hung one by this.
     timeout-minutes: 40
     outputs:
       verdict: ${{ steps.post.outputs.verdict }}
