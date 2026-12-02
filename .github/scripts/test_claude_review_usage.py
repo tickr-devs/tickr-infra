@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from claude_review_usage import total_tokens
+from claude_review_usage import total_tokens, triage_usages
 
 RUN = {
     "input_tokens": 10,
@@ -44,6 +44,17 @@ class TotalTokensTest(unittest.TestCase):
             self.assertIsNone(total_tokens([run]))
         missing = {key: value for key, value in RUN.items() if key != "input_tokens"}
         self.assertIsNone(total_tokens([missing]))
+
+
+class TriageUsagesTest(unittest.TestCase):
+    def test_no_triage_adds_nothing(self) -> None:
+        self.assertEqual(triage_usages(False, []), [])
+
+    def test_a_triage_with_a_result_adds_its_usage(self) -> None:
+        self.assertEqual(triage_usages(True, [RUN]), [RUN])
+
+    def test_a_triage_without_a_result_makes_the_total_unknown(self) -> None:
+        self.assertIsNone(total_tokens([*triage_usages(True, []), RUN]))
 
 
 if __name__ == "__main__":

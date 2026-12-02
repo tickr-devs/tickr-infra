@@ -4,7 +4,8 @@ ResultMessage it saw.
 
 The four counts are the ones the Claude API reports for every request: new input, input written
 to the prompt cache, input read from the cache, and output. A run whose usage is missing or lacks
-one of them makes the total unknown (None) rather than an undercount.
+one of them makes the total unknown (None) rather than an undercount; so does a triage that was
+called but ended without a result (triage_usages).
 
 Kept apart from claude_review.py, with the standard library only, so that
 test_claude_review_usage.py can check it without the Claude Agent SDK installed.
@@ -31,3 +32,12 @@ def total_tokens(usages: list[object]) -> dict[str, int] | None:
                 return None
             total[key] += value
     return total
+
+
+def triage_usages(called: bool, usages: list[object]) -> list[object]:
+    """The usage entries the triage adds to the total: none when it was not called, the usage of
+    each result it left, and a missing usage (None) when it was called but left no result, so that
+    total_tokens reports the total as unknown instead of the review's tokens alone."""
+    if not called:
+        return []
+    return usages or [None]

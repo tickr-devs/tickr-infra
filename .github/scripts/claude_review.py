@@ -59,7 +59,7 @@ from claude_agent_sdk import (
 )
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import choose, load_patterns
-from claude_review_usage import total_tokens
+from claude_review_usage import total_tokens, triage_usages
 
 # The model that reviews a pull request touching trading-critical, sign-in, startup, secrets or
 # review code.
@@ -249,9 +249,10 @@ async def ask(
     return result
 
 
-async def choose_model(review_dir: Path) -> tuple[str, str, float]:
-    """The reviewing model, why it was chosen, and the triage's cost in US dollars. The decision
-    is claude_review_route.choose's; this gathers its inputs and runs the triage when asked."""
+async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]:
+    """The reviewing model, why it was chosen, the triage's cost in US dollars and the triage's
+    usage entries (claude_review_usage.triage_usages). The decision is claude_review_route.choose's;
+    this gathers its inputs and runs the triage when asked."""
     patterns = load_patterns(Path(os.environ["REVIEW_CRITICAL_PATHS"]).read_text("utf-8"))
     changed = (review_dir / "files.txt").read_text("utf-8").splitlines()
     last_result.clear()
@@ -276,17 +277,18 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float]:
         )
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    usages = triage_usages(bool(called), [r.usage for r in last_result])
     if not called:
-        return model, reason, 0.0
+        return model, reason, 0.0, usages
     # The cost of the triage run, when it got as far as a result; otherwise it is not known.
     known = [r.total_cost_usd for r in last_result if r.total_cost_usd is not None]
     if not known:
-        return model, f"{reason}; its cost is not known", 0.0
-    return model, reason, known[-1]
+        return model, f"{reason}; its cost is not known", 0.0, usages
+    return model, reason, known[-1], usages
 
 
 async def review(review_dir: Path, instructions: str) -> dict[str, object]:
-    model, route, triage_cost = await choose_model(review_dir)
+    model, route, triage_cost, triage_usage = await choose_model(review_dir)
     result = await ask(
         model, context(review_dir) + instructions, VERDICT_SCHEMA, MAX_TURNS, MAX_BUDGET_USD
     )
@@ -299,8 +301,8 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
         "route": route,
         "cost_usd": (result.total_cost_usd or 0.0) + triage_cost,
         "turns": result.num_turns,
-        # The triage's and the review's tokens (last_result holds both runs), or None.
-        "tokens": total_tokens([r.usage for r in last_result]),
+        # The triage's and the review's tokens, or None when either is not known.
+        "tokens": total_tokens([*triage_usage, result.usage]),
     }
 
 
