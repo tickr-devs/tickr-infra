@@ -39,7 +39,8 @@ name: claude-review
 # - Claude runs in .github/scripts/claude_review.py with reads limited to review/ (a PreToolUse
 #   hook denies every other path and tool), no shell, no network tools and no GitHub token in its
 #   environment. Every symlink in the head is removed first, so no search can walk out of
-#   review/. It can only record line comments and return a verdict; this workflow posts them.
+#   review/. It can only record line comments, replies in this workflow's own open review
+#   threads and a verdict; this workflow posts them.
 # - The Claude API is reached through workload identity federation (the job's OIDC token is
 #   exchanged for a short-lived Claude API token); no API key is stored in GitHub. The rule,
 #   service account, workspace and organization below are identifiers, not secrets: the rule
@@ -171,6 +172,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: review
+        # bash -eo pipefail: a gh call that fails inside a pipeline fails the step, so a failed
+        # read never becomes an empty comments.json or open-threads.json.
+        shell: bash
         run: |
           mkdir -p "$REVIEW_DIR"
           # The base branch's rules; a change to CLAUDE.md in the head is reviewed, not obeyed.
@@ -194,6 +198,20 @@ jobs:
               | {id, in_reply_to: .in_reply_to_id, author: .user.login, at: .created_at, path,
                 line: (.line // .original_line), body}"
           } | jq -s 'sort_by(.at)' > "$REVIEW_DIR/comments.json"
+          # This workflow's own unresolved threads, by the id of their first comment: a problem
+          # raised in one is not raised again (see .github/scripts/claude_review_threads.py).
+          gh api graphql --paginate -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F pr="$PR" \
+            -f query='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
+              repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+                reviewThreads(first: 100, after: $endCursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { isResolved path line comments(first: 1) {
+                    nodes { databaseId body author { login } } } } } } } }' \
+            --jq '.data.repository.pullRequest.reviewThreads.nodes[]
+              | select(.isResolved | not)
+              | select(.comments.nodes[0].author.login == "github-actions")
+              | {id: .comments.nodes[0].databaseId, path, line, body: .comments.nodes[0].body}' \
+            | jq -s . > "$REVIEW_DIR/open-threads.json"
           # The commit the pull request's diff is taken from (the merge base of the base branch
           # and the head); the queue job puts it into the App's record of this review. Empty when
           # it cannot be read, and then no later review uses this one as its starting point.
@@ -307,6 +325,19 @@ jobs:
               '{commit_id: $sha, event: "COMMENT", body: $body}' \
               | gh api "repos/$GH_REPO/pulls/$PR/reviews" --input - --silent
           fi
+          # Replies in this workflow's own open threads, each id checked again against the list
+          # the review was given; any other id is skipped.
+          jq -c '.replies // [] | .[]' "$result" | while read -r reply; do
+            id=$(jq -r .id <<< "$reply")
+            if ! jq -e --argjson id "$id" 'any(.[]; .id == $id)' "$REVIEW_DIR/open-threads.json" \
+                > /dev/null 2>&1; then
+              echo "::warning::skipped a reply to $id, not an open thread of this workflow"
+              continue
+            fi
+            jq -n --argjson r "$reply" '{body: $r.body}' \
+              | gh api "repos/$GH_REPO/pulls/$PR/comments/$id/replies" --input - --silent \
+              || echo "::warning::could not reply in the thread of comment $id"
+          done
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           echo "model_name=$model_name" >> "$GITHUB_OUTPUT"
           echo "resolved=$(jq -c '[.resolved[] | select(type == "number")]' "$result")" \

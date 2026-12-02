@@ -6,7 +6,8 @@ written by the workflow's previous step. This script comes from tickr-infra's ma
 workflow checks it out into reviewer/), and the instructions file (REVIEW_INSTRUCTIONS) and the
 critical-paths file (REVIEW_CRITICAL_PATHS) from the base branch of the pull request's
 repository, so a pull request cannot change its own reviewer. Claude runs through the Claude
-Agent SDK with Read, Grep and Glob, plus one tool that records a comment on a changed line.
+Agent SDK with Read, Grep and Glob, plus two recording tools: a comment on a changed line, and a
+reply in one of this workflow's own open review threads (open-threads.json).
 Every tool call passes the PreToolUse hook `guard_tool`, which denies anything but those tools
 and any path outside the review root; `allow_tool` repeats the check for calls the CLI would ask
 about. The workflow removes every symlink under head/ before this runs, so a search that starts
@@ -26,7 +27,8 @@ and files where a mistake costs most, as a floor that always gets CRITICAL_MODEL
 complete inventory of critical code.
 
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
-a summary, the line comments, the ids of earlier comments the head fixes ("resolved"), the model
+a summary, the line comments, the replies in the reviewer's own open threads (see
+claude_review_threads), the ids of earlier comments the head fixes ("resolved"), the model
 and why it was chosen, and the run's cost and tokens; the workflow posts it.
 
 The Claude API is reached through workload identity federation: the job's GitHub OIDC token,
@@ -60,6 +62,7 @@ from claude_agent_sdk import (
 from claude_review_delta import delta_note
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import choose, load_patterns
+from claude_review_threads import THREAD_RULE, open_thread_ids, reply_refusal
 from claude_review_usage import total_tokens, triage_usages
 
 # The model that reviews a pull request touching trading-critical, sign-in, startup, secrets or
@@ -123,6 +126,8 @@ true. `reason` is one English sentence naming what decided it.
 """
 
 comments: list[dict[str, object]] = []
+# Replies in this workflow's open threads, recorded with add_to_thread.
+replies: list[dict[str, object]] = []
 # Every ResultMessage seen, so that the cost of a run that failed afterwards is still known.
 last_result: list[ResultMessage] = []
 
@@ -147,15 +152,41 @@ async def comment_on_line(args: dict[str, object]) -> dict[str, object]:
     return {"content": [{"type": "text", "text": f"Recorded comment {len(comments)}."}]}
 
 
+@tool(
+    "add_to_thread",
+    "Reply in one of this workflow's open threads (open-threads.json) with something new about "
+    "the problem it raises. id is the thread's id from that file; any other id is refused.",
+    {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer"},
+            "body": {"type": "string"},
+        },
+        "required": ["id", "body"],
+        "additionalProperties": False,
+    },
+)
+async def add_to_thread(args: dict[str, object]) -> dict[str, object]:
+    path = Path(os.environ["REVIEW_DIR"]) / "open-threads.json"
+    open_ids = open_thread_ids(path.read_text("utf-8")) if path.is_file() else frozenset()
+    refusal = reply_refusal(args["id"], open_ids)
+    if refusal is not None:
+        return {"content": [{"type": "text", "text": f"Refused: {refusal}."}], "is_error": True}
+    replies.append({"id": args["id"], "body": args["body"]})
+    return {"content": [{"type": "text", "text": f"Recorded reply {len(replies)}."}]}
+
+
 # The review root (the working directory); the only place Claude may read.
 REVIEW_ROOT = Path.cwd().resolve()
 
 
 # The tool that records a comment in this process.
 COMMENT_TOOL = "mcp__review__comment_on_line"
-# The non-file tools the hook lets through: the comment recorder, and the tool through which the
-# CLI returns the verdict when output_format is set.
-EXTRA_TOOLS = frozenset({COMMENT_TOOL, "StructuredOutput"})
+# The tool that records a reply in an open thread in this process.
+REPLY_TOOL = "mcp__review__add_to_thread"
+# The non-file tools the hook lets through: the comment and reply recorders, and the tool through
+# which the CLI returns the verdict when output_format is set.
+EXTRA_TOOLS = frozenset({COMMENT_TOOL, REPLY_TOOL, "StructuredOutput"})
 
 
 async def guard_tool(
@@ -221,19 +252,22 @@ def context(review_dir: Path) -> str:
 
 
 async def ask(model: str, prompt: str, schema: dict[str, Any], seconds: int) -> ResultMessage:
-    """One Claude run with the read-only tools and the line-comment tool; returns its result,
-    or exits when the run fails, returns no structured output or is still running after
-    `seconds`. A run has no turn or cost cap; its wall-clock limit is what bounds a stuck run."""
+    """One Claude run with the read-only tools, the line-comment tool and the thread-reply tool;
+    returns its result, or exits when the run fails, returns no structured output or is still
+    running after `seconds`. A run has no turn or cost cap; its wall-clock limit is what bounds a
+    stuck run."""
     options = ClaudeAgentOptions(
         model=model,
         tools=["Read", "Grep", "Glob"],
-        allowed_tools=[COMMENT_TOOL],
+        allowed_tools=[COMMENT_TOOL, REPLY_TOOL],
         can_use_tool=allow_tool,
         # "block": a hook that fails blocks the call instead of counting as no decision.
         hooks={
             "PreToolUse": [HookMatcher(matcher=None, hooks=[guard_tool], on_failure="block")]
         },
-        mcp_servers={"review": create_sdk_mcp_server("review", tools=[comment_on_line])},
+        mcp_servers={
+            "review": create_sdk_mcp_server("review", tools=[comment_on_line, add_to_thread])
+        },
         output_format={"type": "json_schema", "schema": schema},
         setting_sources=[],
     )
@@ -270,8 +304,9 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]
                 TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK, TRIAGE_SCHEMA, TRIAGE_SECONDS
             )
         finally:
-            # The triage may not leave comments; only the review's count.
+            # The triage may not leave comments or replies; only the review's count.
             comments.clear()
+            replies.clear()
         return result.structured_output
 
     try:
@@ -295,7 +330,7 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
     model, route, triage_cost, triage_usage = await choose_model(review_dir)
     result = await ask(
         model,
-        context(review_dir) + delta_note(review_dir) + instructions,
+        context(review_dir) + delta_note(review_dir) + instructions + THREAD_RULE,
         VERDICT_SCHEMA,
         REVIEW_SECONDS,
     )
@@ -303,6 +338,7 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
         "verdict": result.structured_output["verdict"],
         "summary": result.structured_output["summary"],
         "comments": comments,
+        "replies": replies,
         "resolved": result.structured_output["resolved"],
         "model": model,
         "route": route,
