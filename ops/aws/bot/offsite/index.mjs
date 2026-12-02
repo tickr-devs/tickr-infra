@@ -4,7 +4,11 @@
 // runtime/offsite.py): one Telegram message, and every ready APNs push as it is (the alert push to
 // each device, the Live Activity's red silent-bot alarm while one is live). The only change to a
 // push: a Live Activity's aps.timestamp becomes this send time, since iOS drops an update older
-// than the one it shows. One attempt per message, never retried (a second alarm sends again).
+// than the one it shows. No push from a file older than MAX_AGE_SECONDS (a watchdog that stopped
+// before the server left tokens and content that may be stale) and none to a token past its
+// expires_at; Telegram goes out either way. One attempt per message, never retried: offsite.tf
+// turns off Lambda's own retries, and every call has a deadline (SEND_SECONDS), so a host that
+// never answers is logged as a timeout and the run still ends with its log line.
 //
 // Never logs a token, a key or a message text: only counts, HTTP statuses and Apple's reason word.
 // Node's own http2 and crypto: no package to install or pin.
@@ -25,6 +29,8 @@ const TELEGRAM_CHAT = "TICKR_TELEGRAM_CHAT_ID";
 // Apple's and Telegram's fixed parts of the requests.
 const TELEGRAM_URL = "https://api.telegram.org/bot";
 const LIVE_ACTIVITY = "liveactivity";
+// Apple's two APNs hosts: the provider token goes to no other host a file names.
+const APNS_HOSTS = new Set(["api.push.apple.com", "api.sandbox.push.apple.com"]);
 const MILLISECONDS = 1000;
 
 const env = (name) => {
@@ -37,15 +43,41 @@ const s3 = new S3Client({});
 const secrets = new SecretsManagerClient({});
 
 async function secret(id) {
-  const answer = await secrets.send(new GetSecretValueCommand({ SecretId: id }));
+  const answer = await secrets.send(new GetSecretValueCommand({ SecretId: id }),
+    { abortSignal: AbortSignal.timeout(deadline()) });
   return JSON.parse(answer.SecretString);
 }
 
-async function file() {
-  const answer = await s3.send(new GetObjectCommand({ Bucket: env("BUCKET"), Key: env("OBJECT") }));
-  const doc = JSON.parse(await answer.Body.transformToString());
-  if (doc.version !== FILE_VERSION) throw new Error(`file version ${doc.version} unknown`);
+const deadline = () => Number(env("SEND_SECONDS")) * MILLISECONDS;
+
+class FileRefused extends Error {
+  constructor(cause) {
+    super(cause);
+    this.name = "FileRefused";
+  }
+}
+
+const filled = (value) => typeof value === "string" && value.length > 0;
+
+// The file as tickr-bot runtime/offsite.py writes it, or FileRefused: then the fallback text goes
+// out and no push.
+function checked(doc) {
+  if (doc?.version !== FILE_VERSION) throw new FileRefused("version");
+  if (!filled(doc.telegram_text)) throw new FileRefused("telegram_text");
+  if (!Number.isInteger(doc.written_at)) throw new FileRefused("written_at");
+  if (!Array.isArray(doc.pushes)) throw new FileRefused("pushes");
+  for (const push of doc.pushes) {
+    const fields = [push?.token, push?.topic, push?.push_type, push?.priority, push?.payload];
+    if (!fields.every(filled) || !APNS_HOSTS.has(push.host)) throw new FileRefused("push");
+    if (push.expires_at !== null && !Number.isInteger(push.expires_at)) throw new FileRefused("expires_at");
+  }
   return doc;
+}
+
+async function file() {
+  const answer = await s3.send(new GetObjectCommand({ Bucket: env("BUCKET"), Key: env("OBJECT") }),
+    { abortSignal: AbortSignal.timeout(deadline()) });
+  return checked(JSON.parse(await answer.Body.transformToString()));
 }
 
 const base64url = (data) => Buffer.from(data).toString("base64url");
@@ -65,8 +97,14 @@ function payload(push, now) {
   return JSON.stringify(body);
 }
 
-// One push; resolves to "200" or "<status> <reason>", never rejects.
+// One push; resolves to "200", "<status> <reason>" or "error <cause>", never rejects.
 function send(session, push, jwt, now) {
+  let body;
+  try {
+    body = payload(push, now);
+  } catch {
+    return Promise.resolve("error payload");
+  }
   return new Promise((resolve) => {
     const request = session.request({
       ":method": "POST",
@@ -86,26 +124,30 @@ function send(session, push, jwt, now) {
       resolve(status === 200 ? "200" : `${status} ${/^[A-Za-z]+$/.test(reason) ? reason : ""}`.trim());
     });
     request.on("error", (error) => resolve(`error ${error.code ?? "unknown"}`));
-    request.end(payload(push, now));
+    request.setTimeout(deadline(), () => {
+      resolve("error timeout");
+      request.close();
+    });
+    request.end(body);
   });
 }
 
 async function pushAll(pushes, now) {
   if (pushes.length === 0) return [];
   const jwt = providerToken(await secret(env("APNS_SECRET")), now);
-  const results = [];
-  for (const host of new Set(pushes.map((push) => push.host))) {
+  // One HTTP/2 connection per host, all its pushes at once on it, both hosts at once.
+  const hosts = [...new Set(pushes.map((push) => push.host))].map(async (host) => {
     const session = connect(`https://${host}`);
     session.on("error", () => {});
     try {
-      for (const push of pushes.filter((p) => p.host === host)) {
-        results.push(`${push.push_type} ${await send(session, push, jwt, now)}`);
-      }
+      const mine = pushes.filter((p) => p.host === host);
+      const sent = await Promise.all(mine.map((push) => send(session, push, jwt, now)));
+      return mine.map((push, i) => `${push.push_type} ${sent[i]}`);
     } finally {
-      session.close();
+      session.destroy();
     }
-  }
-  return results;
+  });
+  return (await Promise.all(hosts)).flat();
 }
 
 async function telegram(text) {
@@ -114,8 +156,21 @@ async function telegram(text) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chat_id: values[TELEGRAM_CHAT], text }),
+    signal: AbortSignal.timeout(deadline()),
   });
   return `telegram ${answer.status}`;
+}
+
+// The pushes still allowed now: none from a stale file, none to a token past its expires_at.
+function allowed(doc, now, results) {
+  const age = now - doc.written_at;
+  if (age > Number(env("MAX_AGE_SECONDS"))) {
+    results.push(`file stale ${age} s: no push`);
+    return [];
+  }
+  const pushes = doc.pushes.filter((push) => push.expires_at == null || push.expires_at > now);
+  if (pushes.length < doc.pushes.length) results.push(`expired ${doc.pushes.length - pushes.length}`);
+  return pushes;
 }
 
 export async function handler(event) {
@@ -130,9 +185,10 @@ export async function handler(event) {
     doc = await file();
   } catch (error) {
     // No pushes without the file, but Telegram still goes out with the fallback text.
-    results.push(`file ${error.name}`);
+    results.push(`file ${error.name}${error instanceof FileRefused ? ` ${error.message}` : ""}`);
   }
-  const outcomes = await Promise.allSettled([telegram(doc.telegram_text), pushAll(doc.pushes, now)]);
+  const pushes = doc.pushes.length > 0 ? allowed(doc, now, results) : [];
+  const outcomes = await Promise.allSettled([telegram(doc.telegram_text), pushAll(pushes, now)]);
   for (const outcome of outcomes) {
     if (outcome.status === "fulfilled") results.push(...[outcome.value].flat());
     else results.push(`failed ${outcome.reason?.name ?? "Error"}`);

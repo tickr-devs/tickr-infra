@@ -1,6 +1,7 @@
 #!/bin/sh
 # README "Off-server alarm". Credentials reach curl on stdin, never argv.
 set -eu
+umask 077
 curl -fsSo /dev/null -m5 "http://127.0.0.1:$TICKR_API_PORT/"
 m=http://169.254.169.254/latest
 t=$(curl -fsS -m2 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" $m/api/token)
@@ -12,10 +13,12 @@ r=$AWS_DEFAULT_REGION
 k | curl -fsSo /dev/null -m5 -K - --aws-sigv4 "aws:amz:$r:monitoring" "https://monitoring.$r.amazonaws.com/" \
   -d "Action=PutMetricData&Version=2010-08-01&Namespace=Tickr%2FBot&MetricData.member.1.MetricName=Heartbeat&MetricData.member.1.Value=1&MetricData.member.1.StorageResolution=1"
 [ -n "${TICKR_OFFSITE_FILE:-}" ] || exit 0
-p=/srv/tickr/data/$TICKR_OFFSITE_FILE
-[ -f "$p" ] || exit 0
-s=$(sha256sum "$p" | cut -d' ' -f1)
+# Read as the tickr account, which owns the data folder: a link there reaches nothing root-only.
+n=$TICKR_OFFSITE_MAX_BYTES p=/run/tickr-offsite.json
+setpriv --reuid=tickr --regid=tickr --clear-groups head -c $((n + 1)) "/srv/tickr/data/$TICKR_OFFSITE_FILE" >$p 2>/dev/null || exit 0
+[ "$(wc -c <$p)" -le "$n" ] || { echo "offsite file over $n bytes, not copied" >&2; exit 1; }
+s=$(sha256sum $p | cut -d' ' -f1)
 [ "$s" != "$(cat /run/tickr-offsite.sha256 2>/dev/null)" ] || exit 0
-k | curl -fsSo /dev/null -m10 -K - --aws-sigv4 "aws:amz:$r:s3" -H "x-amz-content-sha256: $s" -T "$p" \
+k | curl -fsSo /dev/null -m10 -K - --aws-sigv4 "aws:amz:$r:s3" -H "x-amz-content-sha256: $s" -T $p \
   "https://$TICKR_OFFSITE_BUCKET.s3.$r.amazonaws.com/$TICKR_OFFSITE_FILE"
-echo "$s" > /run/tickr-offsite.sha256
+echo "$s" >/run/tickr-offsite.sha256

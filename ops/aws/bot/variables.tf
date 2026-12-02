@@ -47,21 +47,39 @@ variable "bot_domain" {
 }
 
 variable "heartbeat_seconds" {
-  description = "Seconds between heartbeat points (files/tickr-heartbeat.timer sends one this often; the metric is high resolution) and the period of the tickr-bot-heartbeat alarm. CloudWatch takes 10 or 30 for a high-resolution alarm. Must equal the timer's OnCalendar step."
+  description = "Period of the tickr-bot-heartbeat alarm in seconds. The server sends a high-resolution point every 10 seconds (files/tickr-heartbeat.timer), which fills a period of either value CloudWatch takes for a high-resolution alarm, 10 or 30."
   type        = number
   default     = 10
+  validation {
+    condition     = contains([10, 30], var.heartbeat_seconds)
+    error_message = "heartbeat_seconds must be 10 or 30 (CloudWatch high-resolution alarm periods)."
+  }
 }
 
 variable "heartbeat_missing_seconds" {
-  description = "Seconds without a single heartbeat point before the tickr-bot-heartbeat alarm fires (mail, and the off-server alarm's Telegram message and pushes): the same as the bot watchdog's measure of a silent bot ([runtime] watchdog_status_stale_seconds). A multiple of heartbeat_seconds; one late point never fires it."
+  description = "Seconds without a single heartbeat point before the tickr-bot-heartbeat alarm fires (mail, and the off-server alarm's Telegram message and pushes): tickr-bot [runtime] watchdog_status_stale_seconds, the watchdog's measure of a silent bot (CI job server-uids compares them). A positive multiple of heartbeat_seconds; one late point never fires it."
   type        = number
   default     = 60
+  validation {
+    condition     = var.heartbeat_missing_seconds > 0 && var.heartbeat_missing_seconds % var.heartbeat_seconds == 0
+    error_message = "heartbeat_missing_seconds must be a positive multiple of heartbeat_seconds."
+  }
 }
 
 variable "offsite_alarm_file" {
-  description = "Name of the off-server alarm's file in the bot's data folder (/srv/tickr/data), and of its copy in the offsite bucket: tickr-bot config/bot.toml [offsite_alarm] file. Change both together."
+  description = "Name of the off-server alarm's file in the bot's data folder (/srv/tickr/data), and of its copy in the offsite bucket: tickr-bot config/bot.toml [offsite_alarm] file (CI job server-uids compares them). A plain file name: it goes into an IAM resource, a shell line and a path root reads."
   type        = string
   default     = "offsite-alarm.json"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-][A-Za-z0-9._-]*$", var.offsite_alarm_file))
+    error_message = "offsite_alarm_file must be a plain file name (letters, digits, '.', '_', '-'; not starting with '.')."
+  }
+}
+
+variable "offsite_max_bytes" {
+  description = "Largest off-server alarm file in bytes the heartbeat copies to the bucket (files/tickr-heartbeat); a larger one is refused and journaled. The file holds about 1 KB per device and, while a Live Activity is live, its last content: well under this."
+  type        = number
+  default     = 65536
 }
 
 variable "offsite_fallback_text" {
@@ -70,8 +88,24 @@ variable "offsite_fallback_text" {
   default     = "Tickr server silent: no heartbeat from the bot server. Check it in AWS."
 }
 
+variable "offsite_max_age_seconds" {
+  description = "Oldest off-server alarm file, in seconds since its written_at, whose pushes the function still sends; older (the watchdog stopped before the server) sends Telegram only. Above tickr-bot [offsite_alarm] refresh_seconds (60) plus heartbeat_missing_seconds and the copy's delay, so a file from a watchdog that ran until the server died is always fresh enough."
+  type        = number
+  default     = 300
+}
+
+variable "offsite_send_seconds" {
+  description = "Deadline in seconds for each call the off-server alarm function makes (Telegram, each APNs connection and push); a call past it is logged as a timeout, never retried. At most half of offsite_timeout_seconds, so the function always ends with its log line."
+  type        = number
+  default     = 10
+  validation {
+    condition     = var.offsite_send_seconds > 0 && var.offsite_send_seconds * 2 <= var.offsite_timeout_seconds
+    error_message = "offsite_send_seconds must be positive and at most half of offsite_timeout_seconds."
+  }
+}
+
 variable "offsite_timeout_seconds" {
-  description = "Seconds the off-server alarm function may run: one Telegram call and one HTTP/2 connection per APNs host with a push per device, each a fraction of a second."
+  description = "Seconds the off-server alarm function may run: reading the file and two secrets, then Telegram and the pushes at once, each call within offsite_send_seconds."
   type        = number
   default     = 30
 }

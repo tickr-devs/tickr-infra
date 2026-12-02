@@ -145,9 +145,18 @@ resource "aws_lambda_function" "offsite" {
       APNS_SECRET     = aws_secretsmanager_secret.bot_apns.name
       TELEGRAM_SECRET = aws_secretsmanager_secret.offsite_telegram.name
       FALLBACK_TEXT   = var.offsite_fallback_text
+      MAX_AGE_SECONDS = var.offsite_max_age_seconds
+      SEND_SECONDS    = var.offsite_send_seconds
     }
   }
   depends_on = [aws_cloudwatch_log_group.offsite, aws_iam_role_policy.offsite]
+}
+
+# One run per alarm: Lambda retries an asynchronous run that failed or timed out twice by default,
+# which would send the Telegram message and the pushes again.
+resource "aws_lambda_function_event_invoke_config" "offsite" {
+  function_name          = aws_lambda_function.offsite.function_name
+  maximum_retry_attempts = 0
 }
 
 resource "aws_sns_topic_subscription" "offsite" {

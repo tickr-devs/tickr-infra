@@ -191,17 +191,31 @@ Activity is live, its red "Bot silent" alarm. What it sends is the bot watchdog'
 token, no credential. `tickr-heartbeat` copies it to the bucket `tickr-bot-offsite-<account>`
 when it changed, with curl signing the request (the AWS CLI is too heavy every 10 seconds; the
 role's credentials reach curl on stdin, never on its command line). The function reads
-`tickr-bot/apns` and its own `tickr-bot/offsite-telegram`, never `tickr-bot/env`. When the server
+`tickr-bot/apns` and its own `tickr-bot/offsite-telegram`, never `tickr-bot/env`. It sends no
+push from a file whose `written_at` is more than `offsite_max_age_seconds` old (the watchdog
+stopped before the server, so its tokens may be stale; Telegram still goes out) and skips a token
+past its `expires_at`. When the server
 answers again, the bot's next Live Activity push puts the card back by itself.
 
 Cost: about $0.30 a month for the high-resolution alarm, $0.40 for the Telegram secret, about
 $0.22 for the bucket's writes (at most one a minute); the rest is inside the free tier.
 
-Once, after the apply, fill the Telegram secret from the Mac with the same two values as in
-`tickr-bot/env` (`TICKR_TELEGRAM_BOT_TOKEN`, `TICKR_TELEGRAM_CHAT_ID`), the same way as the other
-secrets (never on a command line that is logged). On the server already running, install the new
-heartbeat files and `/srv/tickr/etc/offsite.env` (`TICKR_OFFSITE_BUCKET`, `TICKR_OFFSITE_FILE`)
-through SSM, then `systemctl daemon-reload && systemctl restart tickr-heartbeat.timer`.
+Rollout on the server already running, in this order, so the 60-second alarm never watches the
+old one-point-a-minute heartbeat:
+
+1. Before the apply, install the new `tickr-heartbeat`, `tickr-heartbeat.service` and
+   `tickr-heartbeat.timer` through SSM, then `systemctl daemon-reload && systemctl restart
+   tickr-heartbeat.timer`. With no `offsite.env` yet it sends only the metric, which the current
+   role already allows.
+2. Apply.
+3. Fill the Telegram secret from the Mac with the same two values as in `tickr-bot/env`
+   (`TICKR_TELEGRAM_BOT_TOKEN`, `TICKR_TELEGRAM_CHAT_ID`), the same way as the other secrets
+   (never on a command line that is logged).
+4. Write `/srv/tickr/etc/offsite.env` (`TICKR_OFFSITE_BUCKET`, `TICKR_OFFSITE_FILE`,
+   `TICKR_OFFSITE_MAX_BYTES`, as `user-data.sh` does) through SSM; the next point copies the file.
+
+The heartbeat reads the file as the `tickr` account (a link in the data folder reaches nothing
+root-only) and refuses one over `offsite_max_bytes`.
 
 Test: `aws cloudwatch set-alarm-state --alarm-name tickr-bot-heartbeat --state-value ALARM
 --state-reason test` sends everything once (the next points put the alarm back to OK); the

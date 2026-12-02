@@ -7,11 +7,12 @@ measures it in CI.
 
     python3 ops/aws/checks/user_data_size.py ops/aws/bot ops/aws/web
 
-Rendering: ${files["NAME"]} becomes the base64 of files/NAME (as filebase64() in main.tf), or of
-its gzip when the stack's main.tf passes base64gzip(file(...)) for its files, every
-other ${name} a 64-character stand-in (longer than any real value: ids, versions, domains,
-sha256), and $${ the literal ${. The script refuses a template directive (%{), which it does not
-render."""
+Rendering: ${files} becomes the runtime files' bundle as main.tf builds it (each file of
+`runtime_files`, in that order, after a line "#==> NAME", gzipped, base64), every other ${name}
+a 64-character stand-in (longer than any real value: ids, versions, domains, sha256), and $${
+the literal ${. Both gzips use Terraform's level (Go's default, 6 in Python's terms). The script
+refuses a template directive (%{), which it does not render, and a runtime file with a line
+starting "#==> ", which would split the bundle."""
 
 import base64
 import gzip
@@ -23,19 +24,29 @@ LIMIT_BYTES = 16384  # EC2 user-data limit (AWS protocol constant).
 STAND_IN = "x" * 64  # Upper bound for one interpolated value; a sha256 is 64 characters.
 
 
+LEVEL = 6  # Terraform's base64gzip: Go's default compression level, 6 in Python's terms.
+MARKER = "#==> "  # Line that starts each file in the bundle (main.tf, user-data.sh).
+
+
+def bundle(stack: Path) -> str:
+    main = (stack / "main.tf").read_text(encoding="utf-8")
+    names = re.findall(r'"([^"]+)"', re.search(r"runtime_files = \[(.*?)\]", main, re.DOTALL)[1])
+    parts = []
+    for name in names:
+        text = (stack / "files" / name).read_text(encoding="utf-8")
+        if any(line.startswith(MARKER) for line in text.splitlines()):
+            sys.exit(f"{stack}/files/{name}: a line starts with {MARKER!r}, which splits the bundle")
+        parts.append(f"{MARKER}{name}\n{text}")
+    raw = "".join(parts).encode("utf-8")
+    return base64.b64encode(gzip.compress(raw, compresslevel=LEVEL, mtime=0)).decode()
+
+
 def render(stack: Path) -> bytes:
     text = (stack / "user-data.sh").read_text(encoding="utf-8")
     if "%{" in text:
         sys.exit(f"{stack}: template directives (%{{) are not rendered by this check")
-    gzipped = "base64gzip(file(" in (stack / "main.tf").read_text(encoding="utf-8")
-
-    def encoded(name: str) -> str:
-        raw = (stack / "files" / name).read_bytes()
-        # Terraform's base64gzip uses Go's default compression level, 6 in Python's terms.
-        return base64.b64encode(gzip.compress(raw, compresslevel=6, mtime=0) if gzipped
-                                else raw).decode()
-
-    text = re.sub(r'\$\{files\["([^"]+)"\]\}', lambda m: encoded(m.group(1)), text)
+    if "${files}" in text:
+        text = text.replace("${files}", bundle(stack))
     text = re.sub(r"(?<!\$)\$\{[A-Za-z0-9_]+\}", STAND_IN, text)
     return text.replace("$${", "${").encode("utf-8")
 
@@ -46,7 +57,7 @@ def main() -> None:
         stack = Path(arg)
         rendered = render(stack)
         gzipped = "base64gzip(templatefile(" in (stack / "main.tf").read_text(encoding="utf-8")
-        size = len(gzip.compress(rendered)) if gzipped else len(rendered)
+        size = len(gzip.compress(rendered, compresslevel=LEVEL)) if gzipped else len(rendered)
         form = "gzip" if gzipped else "plain"
         print(f"{stack}: {size} of {LIMIT_BYTES} bytes ({form}; {len(rendered)} plain)")
         if size > LIMIT_BYTES:
