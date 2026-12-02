@@ -62,6 +62,14 @@ CRITICAL_MODEL = "claude-fable-5-2"
 DEFAULT_MODEL = "claude-opus-5-5"
 # The model that decides, for a pull request outside the critical paths, which of the two reviews.
 TRIAGE_MODEL = "claude-opus-5-5"
+# Upper bound on model turns in one review (each tool call is a turn).
+MAX_TURNS = 80
+# Hard cap on the cost of one review, in US dollars; the SDK stops the run when it is reached.
+MAX_BUDGET_USD = 10.0
+# Upper bound on model turns in one triage.
+TRIAGE_MAX_TURNS = 20
+# Hard cap on the cost of one triage, in US dollars.
+TRIAGE_BUDGET_USD = 2.0
 # Seconds between OIDC token refreshes; GitHub's tokens expire after 300 seconds.
 TOKEN_REFRESH_SECONDS = 240
 # The audience the Claude API federation rule expects on the OIDC token.
@@ -199,13 +207,14 @@ def context(review_dir: Path) -> str:
 
 
 async def ask(
-    model: str, prompt: str, schema: dict[str, Any]
+    model: str, prompt: str, schema: dict[str, Any], max_turns: int, budget_usd: float
 ) -> ResultMessage:
     """One Claude run with the read-only tools and the line-comment tool; returns its result,
-    or exits when the run fails or returns no structured output. No turn or cost cap: a run
-    ends when the work is done, and the job's timeout only stops a hung run."""
+    or exits when the run fails or returns no structured output."""
     options = ClaudeAgentOptions(
         model=model,
+        max_turns=max_turns,
+        max_budget_usd=budget_usd,
         tools=["Read", "Grep", "Glob"],
         allowed_tools=[COMMENT_TOOL],
         can_use_tool=allow_tool,
@@ -243,7 +252,8 @@ async def choose_model(review_dir: Path, instructions: str) -> tuple[str, str, f
         return CRITICAL_MODEL, f"changes a critical path ({matched[0]})", 0.0
     try:
         triage = await ask(
-            TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK + instructions, TRIAGE_SCHEMA
+            TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK + instructions, TRIAGE_SCHEMA,
+            TRIAGE_MAX_TURNS, TRIAGE_BUDGET_USD,
         )
     except SystemExit:
         return CRITICAL_MODEL, "the triage failed", 0.0
@@ -262,7 +272,7 @@ async def choose_model(review_dir: Path, instructions: str) -> tuple[str, str, f
 async def review(review_dir: Path, instructions: str) -> dict[str, object]:
     model, route, triage_cost = await choose_model(review_dir, instructions)
     result = await ask(
-        model, context(review_dir) + instructions, VERDICT_SCHEMA
+        model, context(review_dir) + instructions, VERDICT_SCHEMA, MAX_TURNS, MAX_BUDGET_USD
     )
     return {
         "verdict": result.structured_output["verdict"],
