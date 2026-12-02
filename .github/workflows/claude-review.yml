@@ -10,8 +10,9 @@ name: claude-review
 # pull request use the critical-path model; it can only make the review stricter (see
 # .github/scripts/claude_review.py for how the model is chosen). Each run first turns auto-merge
 # off, so a head pushed after an approval never merges unreviewed; only an approval of that exact
-# head turns it back on. A "changes"
-# verdict also dismisses the App's earlier approvals. Drafts are skipped.
+# head turns it back on. A "changes" verdict also dismisses the App's earlier approvals. Drafts
+# are skipped. A head reviewed before by the same model gets a review of only the changes since
+# the last review, plus the earlier comments; any other review covers the whole pull request.
 #
 # Safety:
 # - The trigger is `pull_request_target`, so this workflow, the review script and its
@@ -144,6 +145,23 @@ jobs:
           # Every changed path, with the old name of a renamed file, for the model choice.
           gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$REVIEW_DIR/files.txt"
+          # The last review this workflow posted: its commit and its model (from the footer;
+          # null for a footer without one). With delta.patch, the changes from that commit to
+          # the head, written only when the head is strictly ahead of it (no rebase or force
+          # push), the same model reviews only what changed (see claude_review_delta.py).
+          gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]"
+              and (.body | startswith("**Claude review")))
+              | {commit: .commit_id,
+                 model: ((.body | capture("· (?<m>claude-[a-z0-9-]+) \\(") | .m) // null)}' \
+            | jq -s 'last // {}' > "$REVIEW_DIR/previous.json"
+          previous=$(jq -r '.commit // empty' "$REVIEW_DIR/previous.json")
+          if [ -n "$previous" ] && [ "$previous" != "$HEAD_SHA" ] \
+              && [ "$(gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" --jq .status)" = ahead ] \
+              && ! gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" \
+                -H "Accept: application/vnd.github.diff" > "$REVIEW_DIR/delta.patch"; then
+            rm -f "$REVIEW_DIR/delta.patch"
+          fi
           trusted='select(.author_association == "OWNER" or .author_association == "MEMBER"
             or .author_association == "COLLABORATOR" or .user.login == "github-actions[bot]")'
           {

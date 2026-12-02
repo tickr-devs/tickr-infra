@@ -24,6 +24,11 @@ DEFAULT_MODEL: that is the accepted risk. The critical-paths file narrows it: it
 and files where a mistake costs most, as a floor that always gets CRITICAL_MODEL, not as a
 complete inventory of critical code.
 
+A head reviewed before by the same model gets a delta review: the prompt points Claude at
+REVIEW_DIR/delta.patch, the changes since the last review, and the earlier comments, and asks
+it not to review unchanged code again (claude_review_delta.delta_base decides). Any other review
+is a full one, and delta.patch is deleted before it starts.
+
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
 a summary, the line comments, the ids of earlier comments the head fixes ("resolved"), the model
 and why it was chosen, and the run's cost; the workflow posts it.
@@ -56,6 +61,7 @@ from claude_agent_sdk import (
     query,
     tool,
 )
+from claude_review_delta import delta_base
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import (
     critical_paths,
@@ -124,6 +130,17 @@ true. `reason` is one English sentence naming what decided it.
 comments: list[dict[str, object]] = []
 # Every ResultMessage seen, so that the cost of a run that failed afterwards is still known.
 last_result: list[ResultMessage] = []
+
+
+# Added to the prompt of a delta review (see claude_review_delta).
+DELTA_TASK = """This head was reviewed before, at {since}, by the same model, and that review
+covered the whole pull request up to that commit. {review_dir}/delta.patch holds only the
+changes from {since} to this head. Review those changes, and check that each problem raised in
+the earlier reviews in the comments file is fixed or answered. Read diff.patch and the files in
+head/ only as far as the changes and the earlier problems need; do not review again code that did
+not change since {since}.
+
+"""
 
 
 @tool(
@@ -291,11 +308,29 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float]:
     return model, reason, triage.total_cost_usd or 0.0
 
 
+def previous_review(review_dir: Path) -> object:
+    """The workflow's record of the last review (commit and model), or None when it is missing
+    or not JSON; delta_base then asks for a full review."""
+    try:
+        return json.loads((review_dir / "previous.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 async def review(review_dir: Path, instructions: str) -> dict[str, object]:
     model, route, triage_cost = await choose_model(review_dir)
-    result = await ask(
-        model, context(review_dir) + instructions, VERDICT_SCHEMA, MAX_TURNS, MAX_BUDGET_USD
+    delta = review_dir / "delta.patch"
+    since = delta_base(
+        previous_review(review_dir), os.environ["HEAD_SHA"], model, delta.is_file()
     )
+    prompt = context(review_dir)
+    if since is None:
+        # A full review: the changes since an earlier review are not its scope.
+        delta.unlink(missing_ok=True)
+    else:
+        prompt += DELTA_TASK.format(since=since, review_dir=review_dir)
+        route = f"{route}; changes since {since[:7]}"
+    result = await ask(model, prompt + instructions, VERDICT_SCHEMA, MAX_TURNS, MAX_BUDGET_USD)
     return {
         "verdict": result.structured_output["verdict"],
         "summary": result.structured_output["summary"],
