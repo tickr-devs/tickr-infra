@@ -69,6 +69,9 @@ CRITICAL_MODEL = "claude-fable-5-2"
 DEFAULT_MODEL = "claude-opus-5-5"
 # The model that decides, for a pull request outside the critical paths, which of the two reviews.
 TRIAGE_MODEL = "claude-opus-5-5"
+# Hang protection, not a work deadline: the longest whole review job measured so far (about 50
+# jobs in the four repositories, triage, review and setup together) took under 3 minutes, so these
+# limits only end a run that has stopped making progress.
 # Wall-clock limit of one triage run, in seconds. A triage that has not answered by then counts as
 # failed, so the review goes to CRITICAL_MODEL (claude_review_route.choose).
 TRIAGE_SECONDS = 600
