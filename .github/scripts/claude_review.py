@@ -24,13 +24,6 @@ DEFAULT_MODEL: that is the accepted risk. The critical-paths file narrows it: it
 and files where a mistake costs most, as a floor that always gets CRITICAL_MODEL, not as a
 complete inventory of critical code.
 
-A pull request reviewed before at an earlier commit of the same branch history, against the same
-base and merge base, by the same model, gets a delta review: the prompt points Claude at
-REVIEW_DIR/delta.patch, the changes since that review, and at the earlier comments, and asks it
-not to review unchanged code again (claude_review_delta decides and says where the record of the
-earlier review comes from). Any other review is a full one, and delta.patch is deleted before
-it starts.
-
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
 a summary, the line comments, the ids of earlier comments the head fixes ("resolved"), the model
 and why it was chosen, and the run's cost; the workflow posts it.
@@ -63,14 +56,8 @@ from claude_agent_sdk import (
     query,
     tool,
 )
-from claude_review_delta import delta_base
 from claude_review_paths import pre_tool_use, refusal
-from claude_review_route import (
-    critical_paths,
-    decide_from_triage,
-    decide_without_triage,
-    load_patterns,
-)
+from claude_review_route import choose, load_patterns
 
 # The model that reviews a pull request touching trading-critical, sign-in, startup, secrets or
 # review code.
@@ -132,18 +119,6 @@ true. `reason` is one English sentence naming what decided it.
 comments: list[dict[str, object]] = []
 # Every ResultMessage seen, so that the cost of a run that failed afterwards is still known.
 last_result: list[ResultMessage] = []
-
-
-# Added to the prompt of a delta review (see claude_review_delta).
-DELTA_TASK = """This pull request was reviewed before at {since}, an earlier commit of this head's
-history, by the same model and against the same base, and that review covered the whole pull
-request up to that commit. {review_dir}/delta.patch holds only the
-changes from {since} to this head. Review those changes, and check that each problem raised in
-the earlier reviews in the comments file is fixed or answered. Read diff.patch and the files in
-head/ only as far as the changes and the earlier problems need; do not review again code that did
-not change since {since}.
-
-"""
 
 
 @tool(
@@ -274,67 +249,45 @@ async def ask(
 
 async def choose_model(review_dir: Path) -> tuple[str, str, float]:
     """The reviewing model, why it was chosen, and the triage's cost in US dollars. The decision
-    itself is claude_review_route's; this gathers its inputs and runs the triage."""
+    is claude_review_route.choose's; this gathers its inputs and runs the triage when asked."""
     patterns = load_patterns(Path(os.environ["REVIEW_CRITICAL_PATHS"]).read_text("utf-8"))
     changed = (review_dir / "files.txt").read_text("utf-8").splitlines()
+    last_result.clear()
+    called: list[bool] = []
+
+    async def triage() -> object:
+        called.append(True)
+        try:
+            result = await ask(
+                TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK, TRIAGE_SCHEMA,
+                TRIAGE_MAX_TURNS, TRIAGE_BUDGET_USD,
+            )
+        finally:
+            # The triage may not leave comments; only the review's count.
+            comments.clear()
+        return result.structured_output
+
     try:
-        early = decide_without_triage(
-            os.environ["REVIEW_FORCE_CRITICAL"].strip(), critical_paths(changed, patterns),
-            CRITICAL_MODEL,
+        model, reason = await choose(
+            os.environ["REVIEW_FORCE_CRITICAL"].strip(), changed, patterns, triage,
+            lambda line: print(line, file=sys.stderr), CRITICAL_MODEL, DEFAULT_MODEL,
         )
     except ValueError as error:
         raise SystemExit(str(error)) from error
-    if early is not None:
-        return *early, 0.0
-    last_result.clear()
-    try:
-        triage = await ask(
-            TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK, TRIAGE_SCHEMA,
-            TRIAGE_MAX_TURNS, TRIAGE_BUDGET_USD,
-        )
-    except (Exception, SystemExit) as error:  # noqa: BLE001 - any triage failure falls back
-        # The run's cost, when it got as far as a result; otherwise it is not known.
-        known = [r.total_cost_usd for r in last_result if r.total_cost_usd is not None]
-        print(
-            f"triage failed ({type(error).__name__}: {error}); "
-            f"reviewing with {CRITICAL_MODEL}",
-            file=sys.stderr,
-        )
-        model, reason = decide_from_triage(None, CRITICAL_MODEL, DEFAULT_MODEL)
-        if known:
-            return model, reason, known[-1]
+    if not called:
+        return model, reason, 0.0
+    # The cost of the triage run, when it got as far as a result; otherwise it is not known.
+    known = [r.total_cost_usd for r in last_result if r.total_cost_usd is not None]
+    if not known:
         return model, f"{reason}; its cost is not known", 0.0
-    finally:
-        # The triage may not leave comments; only the review's count.
-        comments.clear()
-    model, reason = decide_from_triage(triage.structured_output, CRITICAL_MODEL, DEFAULT_MODEL)
-    return model, reason, triage.total_cost_usd or 0.0
-
-
-def read_json(path: Path) -> object:
-    """A JSON file the workflow wrote, or None when it is missing or not JSON; delta_base then
-    asks for a full review."""
-    try:
-        return json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
-        return None
+    return model, reason, known[-1]
 
 
 async def review(review_dir: Path, instructions: str) -> dict[str, object]:
     model, route, triage_cost = await choose_model(review_dir)
-    delta = review_dir / "delta.patch"
-    since = delta_base(
-        read_json(review_dir / "previous.json"), read_json(review_dir / "base.json"),
-        os.environ["HEAD_SHA"], model, delta.is_file(),
+    result = await ask(
+        model, context(review_dir) + instructions, VERDICT_SCHEMA, MAX_TURNS, MAX_BUDGET_USD
     )
-    prompt = context(review_dir)
-    if since is None:
-        # A full review: the changes since an earlier review are not its scope.
-        delta.unlink(missing_ok=True)
-    else:
-        prompt += DELTA_TASK.format(since=since, review_dir=review_dir)
-        route = f"{route}; changes since {since[:7]}"
-    result = await ask(model, prompt + instructions, VERDICT_SCHEMA, MAX_TURNS, MAX_BUDGET_USD)
     return {
         "verdict": result.structured_output["verdict"],
         "summary": result.structured_output["summary"],
@@ -362,10 +315,7 @@ async def main() -> None:
         refresher.cancel()
         token_file.unlink(missing_ok=True)
     (review_dir / "result.json").write_text(json.dumps(outcome))
-    # On one line: the route carries model-written text, which must not start a line of its own
-    # in the job log (see claude_review_delta).
-    route = " ".join(str(outcome["route"]).split())
-    print(f"model {outcome['model']} ({route}), "
+    print(f"model {outcome['model']} ({outcome['route']}), "
           f"verdict {outcome['verdict']}, {len(comments)} line comments, "
           f"{outcome['turns']} turns, cost ${outcome['cost_usd']}")
 

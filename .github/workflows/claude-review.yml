@@ -10,15 +10,20 @@ name: claude-review
 # pull request use the critical-path model; it can only make the review stricter (see
 # .github/scripts/claude_review.py for how the model is chosen). Each run first turns auto-merge
 # off, so a head pushed after an approval never merges unreviewed; only an approval of that exact
-# head turns it back on. A "changes" verdict also dismisses the App's earlier approvals. Drafts
-# are skipped. When an earlier commit of the pull request was reviewed by the same model against
-# the same base and merge base, the new head gets a review of only the changes since then, plus
-# the earlier comments; any other review covers the whole pull request.
+# head turns it back on. A "changes"
+# verdict also dismisses the App's earlier approvals. Drafts are skipped.
+#
+# One reviewer: this file and .github/scripts/claude_review*.py live only in tickr-infra. Each
+# other repository has a small .github/workflows/claude-review.yml that calls this one with
+# `secrets: inherit`; the github context (event, repository, pull request) is then the caller's.
+# The scripts are checked out from tickr-infra's main branch into reviewer/; the rules the pull
+# request is judged by come from the caller's base branch: its CLAUDE.md,
+# .github/claude-review.md and .github/claude-review-critical.txt.
 #
 # Safety:
-# - The trigger is `pull_request_target`, so this workflow, the review script and its
-#   instructions always come from the base branch: a pull request cannot edit its own reviewer to
-#   approve itself. The pull request's head is checked out into review/head as data only, without
+# - The trigger is `pull_request_target`, so the calling workflow and the instructions come from
+#   the base branch, and this workflow and the review scripts from tickr-infra's main branch: a
+#   pull request cannot edit its own reviewer to approve itself. The pull request's head is checked out into review/head as data only, without
 #   credentials, and nothing from it is ever executed. Pull requests from forks are skipped.
 # - Claude sees only trusted input: the description and diff of a branch in this repository, and
 #   earlier comments whose author has write access (OWNER, MEMBER or COLLABORATOR) or is this
@@ -42,6 +47,9 @@ name: claude-review
 on:
   pull_request_target:
     types: [opened, reopened, ready_for_review, synchronize, labeled]
+  # The other Tickr repositories call this workflow from their own claude-review.yml on the same
+  # pull_request_target events, so there is one reviewer for all of them (see "One reviewer").
+  workflow_call:
 # The workflow token can do nothing by default; each job asks for what it needs.
 permissions: {}
 jobs:
@@ -87,9 +95,8 @@ jobs:
       group: claude-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     # Read the code; write review comments; request the OIDC token that the Claude API federation
-    # exchanges; read earlier runs' logs for the record of the last review. Nothing else.
+    # exchanges. Nothing else.
     permissions:
-      actions: read
       contents: read
       pull-requests: write
       id-token: write
@@ -107,14 +114,19 @@ jobs:
       GH_REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      HEAD_REF: ${{ github.event.pull_request.head.ref }}
-      BASE_REF: ${{ github.event.pull_request.base.ref }}
       # Inside review/, the only place Claude may read (paths relative to review/).
       REVIEW_DIR: input
     steps:
-      # The base branch: this workflow's own script and instructions.
+      # The pull request's base branch: its rules, review instructions and critical paths.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      # The review scripts, from tickr-infra's main branch (the same for every repository).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tickr-devs/tickr-infra
+          ref: main
+          path: reviewer
           persist-credentials: false
       # The pull request's head, as data for Claude to read; never run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,7 +145,7 @@ jobs:
             exit 1
           fi
       - name: Test the read guard and the model choice
-        run: python3 -m unittest discover -s .github/scripts -p "test_claude_review_*.py"
+        run: python3 -m unittest discover -s reviewer/.github/scripts -p "test_claude_review_*.py"
       - name: Collect the trusted review input
         env:
           GH_TOKEN: ${{ github.token }}
@@ -149,37 +161,6 @@ jobs:
           # Every changed path, with the old name of a renamed file, for the model choice.
           gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$REVIEW_DIR/files.txt"
-          # The record of the last review (claude_review_delta.py): the log of the newest
-          # successful review job among this workflow's pull_request_target runs on the
-          # branch, which only the base branch's workflow writes. With the current base branch
-          # and merge base, and the changes since the recorded head when the head is strictly
-          # ahead of it (no rebase or force push), it lets the same model review only what
-          # changed. Anything missing gives a full review.
-          echo '{}' > "$REVIEW_DIR/previous.json"
-          for run in $(gh api -X GET "repos/$GH_REPO/actions/workflows/claude-review.yml/runs" \
-              -f event=pull_request_target -f branch="$HEAD_REF" -f per_page=20 \
-              --jq ".workflow_runs[] | select(.event == \"pull_request_target\"
-                and .id != $GITHUB_RUN_ID) | .id"); do
-            job=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '.jobs[]
-              | select(.name == "claude-pr-review" and .conclusion == "success") | .id' | head -n 1)
-            [ -n "$job" ] || continue
-            gh api "repos/$GH_REPO/actions/jobs/$job/logs" \
-              | python3 "$GITHUB_WORKSPACE/.github/scripts/claude_review_delta.py" record "$PR" \
-              > "$REVIEW_DIR/previous.json" || echo '{}' > "$REVIEW_DIR/previous.json"
-            break
-          done
-          # Empty when the comparison fails, which gives a full review.
-          merge_base=$(gh api "repos/$GH_REPO/compare/$BASE_REF...$HEAD_SHA" \
-            --jq .merge_base_commit.sha) || merge_base=""
-          jq -n --arg base "$BASE_REF" --arg merge_base "$merge_base" \
-            '{base: $base, merge_base: $merge_base}' > "$REVIEW_DIR/base.json"
-          previous=$(jq -r '.commit // empty' "$REVIEW_DIR/previous.json")
-          if [ -n "$previous" ] && [ "$previous" != "$HEAD_SHA" ] \
-              && [ "$(gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" --jq .status)" = ahead ] \
-              && ! gh api "repos/$GH_REPO/compare/$previous...$HEAD_SHA" \
-                -H "Accept: application/vnd.github.diff" > "$REVIEW_DIR/delta.patch"; then
-            rm -f "$REVIEW_DIR/delta.patch"
-          fi
           trusted='select(.author_association == "OWNER" or .author_association == "MEMBER"
             or .author_association == "COLLABORATOR" or .user.login == "github-actions[bot]")'
           {
@@ -198,7 +179,7 @@ jobs:
         # --python-platform x86_64-manylinux_2_28`).
         run: >-
           python3 -m pip install --quiet --user --require-hashes --no-deps
-          -r .github/scripts/claude-review-requirements.txt
+          -r reviewer/.github/scripts/claude-review-requirements.txt
       - name: Review
         id: review
         env:
@@ -217,7 +198,7 @@ jobs:
         working-directory: review
         run: |
           mkdir -p -m 700 "$(dirname "$ANTHROPIC_IDENTITY_TOKEN_FILE")"
-          python3 "$GITHUB_WORKSPACE/.github/scripts/claude_review.py"
+          python3 "$GITHUB_WORKSPACE/reviewer/.github/scripts/claude_review.py"
       - name: Post the review
         id: post
         env:
@@ -257,11 +238,6 @@ jobs:
               '{commit_id: $sha, event: "COMMENT", body: $body}' \
               | gh api "repos/$GH_REPO/pulls/$PR/reviews" --input - --silent
           fi
-          # The record of this review, read by the next run (claude_review_delta.py). Printed
-          # only once the review is posted, as the one line of this form in the job's log.
-          [[ "$model" =~ ^claude-[a-z0-9-]+$ ]] || { echo "unknown model: $model"; exit 1; }
-          merge_base=$(jq -r .merge_base "$REVIEW_DIR/base.json")
-          echo "claude-review-record pr=$PR head=$HEAD_SHA base=$BASE_REF merge-base=$merge_base model=$model"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           echo "model_name=$model_name" >> "$GITHUB_OUTPUT"
           echo "resolved=$(jq -c '[.resolved[] | select(type == "number")]' "$result")" \
