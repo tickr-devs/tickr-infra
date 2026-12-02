@@ -379,7 +379,7 @@ print("switches on:", on or "none")
 sys.exit(1 if on else 0)' /srv/tickr/auth/etc/auth.toml
 sudo env TICKR_AUTH_IMAGE="$IMAGE" TICKR_AUTH_UID="$(id -u tickr-auth)" \
   TICKR_AUTH_CONFIG_HOST=/srv/tickr/auth/etc/auth.toml TICKR_AUTH_ENV_HOST=/run/tickr-auth/env \
-  TICKR_AUTH_DATA_HOST=/srv/tickr/auth/data \
+  TICKR_AUTH_DATA_HOST=/srv/tickr/auth/data TICKR_AUTH_SYNC_HOST=/srv/tickr/auth/sync \
   docker compose -f /srv/tickr/auth/etc/compose.yaml up -d
 ```
 The env file holds only `tickr-auth/env`'s names (`tickr-secrets auth` reads no other secret).
