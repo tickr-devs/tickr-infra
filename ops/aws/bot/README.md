@@ -110,6 +110,24 @@ ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScri
 sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
 ```
 
+### Env files before Docker at boot (once, on the server already running)
+
+`files/docker-tickr.conf` orders Docker after `tickr-secrets.service` and
+`tickr-auth-secrets.service`, and both secrets units give up after 120 s. Install the three files
+once through SSM; nothing restarts, and the order takes effect at the next boot:
+```sh
+cd ~/Development/tickr-infra/ops/aws/bot && export AWS_PROFILE=tickr AWS_REGION=us-east-1
+IID=$(terraform output -raw instance_id)
+D=$(base64 < files/docker-tickr.conf | tr -d '\n'); S=$(base64 < files/tickr-secrets.service | tr -d '\n')
+A=$(base64 < files/tickr-auth-secrets.service | tr -d '\n')
+ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+  --parameters "commands=[\"echo $D | base64 -d > /etc/systemd/system/docker.service.d/tickr.conf\",\"echo $S | base64 -d > /etc/systemd/system/tickr-secrets.service\",\"echo $A | base64 -d > /etc/systemd/system/tickr-auth-secrets.service\",\"systemctl daemon-reload\",\"systemctl show docker.service -p After --value | grep -o secrets.service | wc -l\"]" \
+  --query Command.CommandId --output text)
+sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
+```
+The last line must print 2. After the next reboot `/run/tickr/env` must be a regular file
+(`stat -c %F`) and the chart feed and watchdog containers must be running.
+
 ### Grow the data disk (online)
 
 Raise `data_disk_gb`, apply (the disk grows in place, the server keeps running), then in an SSM
