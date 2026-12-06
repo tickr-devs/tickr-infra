@@ -95,7 +95,7 @@ variable "offsite_refresh_seconds" {
 variable "offsite_fallback_text" {
   description = "Telegram text the off-server alarm function sends when the bucket holds no readable file (the server never wrote one): the bot's own text is in the file otherwise."
   type        = string
-  default     = "Tickr server silent: no heartbeat from the bot server. Check it in AWS."
+  default     = "Tickr.bot server silent: no heartbeat from the bot server. Check it in AWS."
 }
 
 variable "offsite_max_age_seconds" {
