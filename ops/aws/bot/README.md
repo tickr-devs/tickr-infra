@@ -114,19 +114,22 @@ sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID"
 
 `files/docker-tickr.conf` orders Docker after `tickr-secrets.service` and
 `tickr-auth-secrets.service`, and both secrets units give up after 120 s. Install the three files
-once through SSM; nothing restarts, and the order takes effect at the next boot:
+with `IID` and `send()` from "Install on the running server" in the tickr-auth section (each file
+checked by sha256 and moved
+into place whole), then reload systemd; nothing restarts, and the order takes effect at the next
+boot:
 ```sh
-cd ~/Development/tickr-infra/ops/aws/bot && export AWS_PROFILE=tickr AWS_REGION=us-east-1
-IID=$(terraform output -raw instance_id)
-D=$(base64 < files/docker-tickr.conf | tr -d '\n'); S=$(base64 < files/tickr-secrets.service | tr -d '\n')
-A=$(base64 < files/tickr-auth-secrets.service | tr -d '\n')
+send tickr-secrets.service /etc/systemd/system/tickr-secrets.service 644
+send tickr-auth-secrets.service /etc/systemd/system/tickr-auth-secrets.service 644
+send docker-tickr.conf /etc/systemd/system/docker.service.d/tickr.conf 644
 ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
-  --parameters "commands=[\"echo $D | base64 -d > /etc/systemd/system/docker.service.d/tickr.conf\",\"echo $S | base64 -d > /etc/systemd/system/tickr-secrets.service\",\"echo $A | base64 -d > /etc/systemd/system/tickr-auth-secrets.service\",\"systemctl daemon-reload\",\"systemctl show docker.service -p After --value | grep -o secrets.service | wc -l\"]" \
+  --parameters 'commands=["set -e","systemctl daemon-reload","systemctl show docker.service -p After --value | grep -o secrets.service | wc -l","systemctl show tickr-secrets.service tickr-auth-secrets.service -p TimeoutStartUSec --value"]' \
   --query Command.CommandId --output text)
 sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
 ```
-The last line must print 2. After the next reboot `/run/tickr/env` must be a regular file
-(`stat -c %F`) and the chart feed and watchdog containers must be running.
+The output must show three `installed` lines, then `2` and `2min` twice. After the next reboot
+`/run/tickr/env` must be a regular file (`stat -c %F`) and the chart feed and watchdog containers
+must be running.
 
 ### Grow the data disk (online)
 
@@ -179,8 +182,8 @@ each run makes a new snapshot and a new disk.
 
 `user-data.sh` also installs the files in `files/`:
 
-- `tickr-secrets` and `tickr-secrets.service`: at every boot, before the bot's jobs (their units
-  carry `Requires=`/`After=tickr-secrets.service`), the secret is written to `/run/tickr/env`,
+- `tickr-secrets` and `tickr-secrets.service`: at every boot, before Docker (`docker-tickr.conf`,
+  ordering only) and the bot's jobs (their units carry `Requires=`/`After=tickr-secrets.service`), the secret is written to `/run/tickr/env`,
   mode 600, owner `tickr`, in the `NAME='value'` form the container entrypoint sources. `/run`
   is memory: the file never reaches the disk or its snapshots. The script refuses, writing
   nothing, a secret that is not a JSON object of names to non-empty strings, or a value holding
@@ -297,7 +300,7 @@ The account service (tickr-bot `docs/auth.md`, image `tickr-bot:auth-<commit>`, 
 | `aws_ebs_volume.auth` (1 GiB gp3, encrypted, `prevent_destroy`) at `/srv/tickr/auth/data` | Its SQLite store ([store] `store_dir`), 0700 `tickr-auth`, on a disk of its own: never mounted into the bot's containers, and a restore of one service never rolls back the other. Snapshotted nightly with the data disk (same tag and policy). |
 | `/srv/tickr/auth/sync` (2750: setgid, owner `tickr-auth`, group = the bot account's group) | Folder of the snapshot socket tickr-auth serves the trading API (tickr-bot `[sync]` and `[api] auth_sync_*`): only tickr-auth can create or replace a file there; setgid gives the socket (0660) the bot's group, so the API's uid connects through its own primary group (no supplementary groups; tickr-auth refuses to serve a socket of another group); mounted read-write into tickr-auth's container and read-only into the API's. Both ends also check each other's uid (`SO_PEERCRED`). Made by `tickr-auth-setup`; unused while both switches are off. |
 | `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot after `tickr-imds-block`: it may answer on `auth_port` (packets from that port that open no connection) and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route), nothing else: no other loopback port, no instance metadata, no internet. Only refusing rules may precede its jump in OUTPUT; the apply moves a misplaced jump first. Metadata is also refused to the uid by `tickr-imds-block`, which Docker requires, so the server role stays out of reach when this chain fails. |
-| `docker-tickr.conf` (drop-in for docker.service) | Docker requires `tickr-imds-block` (no container starts without it) and waits for `tickr-auth-firewall` without requiring it: a failed or restarted auth firewall never stops Docker or the bot. Its failure starts `tickr-auth-guard.service` (`OnFailure=`), which stops tickr-auth's containers only. |
+| `docker-tickr.conf` (drop-in for docker.service) | Docker requires `tickr-imds-block` (no container starts without it) and waits for `tickr-auth-firewall` without requiring it: a failed or restarted auth firewall never stops Docker or the bot. Its failure starts `tickr-auth-guard.service` (`OnFailure=`), which stops tickr-auth's containers only. Docker also waits, without requiring them, for `tickr-secrets.service` and `tickr-auth-secrets.service` (each gives up after 120 s), so the env files exist before Docker restarts the containers that bind them. |
 | `tickr-auth-guard.timer` | Every minute `tickr-auth-firewall --guard` compares the rules with what they must be (chain exact, jump first in OUTPUT) and stops tickr-auth's containers if they differ or its settings in `auth.env` are not numbers, so a flush or reload while it runs stops it within a minute. The start below runs the same check first. |
 | Alarm `tickr-bot-auth-guard` | Each time the guard stops tickr-auth it sends one point of `Tickr/Bot AuthGuardStopped`; any point mails the owner through `tickr-bot-alarms`, and the alarm mails OK a minute after the rules are back. About 0.10 USD a month (one alarm; the metric costs nothing in months without a point). |
 | uid numbers | `tickr-imds-block` and `tickr-auth-firewall` take a uid only as a number without a leading zero: iptables would also take a name or a range (`0-4294967294` would refuse metadata to root's units too), and 0 is root. A bad value in `uid.env` or `auth.env` fails `tickr-imds-block`, which Docker requires. |
