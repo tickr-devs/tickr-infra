@@ -167,16 +167,25 @@ class CriticalFileTest(unittest.TestCase):
         patterns = load_patterns(CRITICAL_FILE.read_text("utf-8"))
         known = [
             "ops/aws/bot/main.tf",
+            "ops/aws/bot/user-data.sh",
+            "ops/aws/bot/files/tickr-secrets",
+        ]
+        self.assertEqual(critical_paths(known, patterns), known)
+
+    def test_ordinary_files_do_not_match(self) -> None:
+        # Left to the triage: documentation, the web and account stacks, the rules and the
+        # review machinery.
+        patterns = load_patterns(CRITICAL_FILE.read_text("utf-8"))
+        ordinary = [
+            "README.md",
+            "docs/notes.md",
+            "ops/aws/bot/README.md",
             "ops/aws/web/variables.tf",
             "CLAUDE.md",
             ".github/workflows/claude-review.yml",
             ".github/scripts/claude_review.py",
         ]
-        self.assertEqual(critical_paths(known, patterns), known)
-
-    def test_ordinary_files_do_not_match(self) -> None:
-        patterns = load_patterns(CRITICAL_FILE.read_text("utf-8"))
-        self.assertEqual(critical_paths(["README.md", "docs/notes.md"], patterns), [])
+        self.assertEqual(critical_paths(ordinary, patterns), [])
 
 
 if __name__ == "__main__":
