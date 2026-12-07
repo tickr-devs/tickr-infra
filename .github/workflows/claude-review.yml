@@ -14,7 +14,8 @@ name: claude-review
 # verdict also dismisses the App's earlier approvals and records the reviewed head with an App
 # comment. Drafts are skipped. A re-review of a later head that descends from the last head the
 # App approved or recorded reads the change since that head in full and the rest only where the
-# change affects it (.github/scripts/claude_review_delta.py).
+# change affects it (.github/scripts/claude_review_delta.py). A review waits a minute before it
+# starts, so a quick follow-up push replaces it before anything is paid for.
 #
 # One reviewer: this file and .github/scripts/claude_review*.py live only in tickr-infra. Each
 # other repository has a small .github/workflows/claude-review.yml that calls this one, passing
@@ -138,6 +139,14 @@ jobs:
       # the heads already reviewed.
       MERGE_APP_LOGIN: tickr-merge[bot]
     steps:
+      # Pushes often come in bursts (a fix, then a follow-up a minute later). Waiting here first
+      # lets a newer push cancel this run through the concurrency group above before any model
+      # call is paid for, instead of in the middle of a review.
+      - name: Wait for further pushes
+        env:
+          # Seconds to wait before the review starts; a push within them replaces this run.
+          SETTLE_SECONDS: 60
+        run: sleep "$SETTLE_SECONDS"
       # The pull request's base branch: its rules, review instructions and critical paths.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -44,6 +44,8 @@ def delta_note(review_dir: Path) -> str:
         f"review's comments are in {review_dir}/comments.json. {review_dir}/{DELTA_FILE} is the "
         "change from that head to this one. Review that change in full. The rest of diff.patch was "
         "covered by the earlier review: read it only where the change affects it or an earlier "
-        "comment needs checking, and do not raise again what that review already settled. The "
-        "verdict is still for the whole pull request at this head.\n\n"
+        "comment needs checking, and do not raise again what that review already settled. Raise "
+        "a new problem outside that change only when it is a bug, a security issue or a broken "
+        "hard rule of the repository that the earlier review missed. The verdict is still for the "
+        "whole pull request at this head.\n\n"
     )

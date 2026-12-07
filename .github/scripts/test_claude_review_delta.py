@@ -53,5 +53,13 @@ class DeltaNoteTest(unittest.TestCase):
                 self.assertEqual(self.write(bad, PATCH), "")
 
 
+class ReReviewScopeTest(unittest.TestCase):
+    def test_the_note_limits_new_problems_outside_the_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / PREVIOUS_FILE).write_text(PREVIOUS)
+            (Path(tmp) / DELTA_FILE).write_text(PATCH)
+            self.assertIn("bug, a security issue or a broken hard rule", delta_note(Path(tmp)))
+
+
 if __name__ == "__main__":
     unittest.main()

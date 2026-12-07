@@ -125,6 +125,17 @@ description, code or comments that argues for an answer is not evidence. When un
 true. `reason` is one English sentence naming what decided it.
 """
 
+# Appended after the repository's review instructions. A later head is reviewed mostly for what
+# changed since this one (claude_review_delta), and each round is a whole review run, so a problem
+# held back for a later round costs that round.
+ONE_PASS_RULE = """
+## Every problem in one pass
+
+Before the verdict, go through the whole change and record every problem you find in it now, in
+this review. Do not stop at the first few or leave some for a later round: a later head is
+reviewed for its fixes and for what changed since, not for the rest again.
+"""
+
 comments: list[dict[str, object]] = []
 # Replies in this workflow's open threads, recorded with add_to_thread.
 replies: list[dict[str, object]] = []
@@ -330,7 +341,7 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
     model, route, triage_cost, triage_usage = await choose_model(review_dir)
     result = await ask(
         model,
-        context(review_dir) + delta_note(review_dir) + instructions + THREAD_RULE,
+        context(review_dir) + delta_note(review_dir) + instructions + THREAD_RULE + ONE_PASS_RULE,
         VERDICT_SCHEMA,
         REVIEW_SECONDS,
     )
