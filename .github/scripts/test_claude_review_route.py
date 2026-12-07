@@ -167,16 +167,32 @@ class CriticalFileTest(unittest.TestCase):
         patterns = load_patterns(CRITICAL_FILE.read_text("utf-8"))
         known = [
             "ops/aws/bot/main.tf",
-            "ops/aws/web/variables.tf",
-            "CLAUDE.md",
+            "ops/aws/bot/user-data.sh",
+            "ops/aws/bot/files/tickr-secrets",
+            ".github/claude-review-critical.txt",
+            ".github/claude-review.md",
             ".github/workflows/claude-review.yml",
             ".github/scripts/claude_review.py",
+            ".github/scripts/claude_review_route.py",
+            ".github/scripts/claude-review-requirements.txt",
         ]
         self.assertEqual(critical_paths(known, patterns), known)
 
     def test_ordinary_files_do_not_match(self) -> None:
+        # Left to the triage: documentation, the web and account stacks, the rules, other
+        # workflows and the reviewer's own tests.
         patterns = load_patterns(CRITICAL_FILE.read_text("utf-8"))
-        self.assertEqual(critical_paths(["README.md", "docs/notes.md"], patterns), [])
+        ordinary = [
+            "README.md",
+            "docs/notes.md",
+            "ops/aws/bot/README.md",
+            "ops/aws/web/variables.tf",
+            "CLAUDE.md",
+            ".github/workflows/terraform.yml",
+            ".github/scripts/check_no_chat.py",
+            ".github/scripts/test_claude_review_route.py",
+        ]
+        self.assertEqual(critical_paths(ordinary, patterns), [])
 
 
 if __name__ == "__main__":
