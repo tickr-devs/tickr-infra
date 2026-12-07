@@ -10,6 +10,9 @@ App's own reviews count: no workflow or person can post as it, so the record can
 branch. The full diff and the full list of changed files stay in the input, and the model is chosen
 from all of them; the note only narrows where the review spends its reading.
 
+When the commits since an approved head only bring in the base branch, same_change gives that head
+and the head is approved without a model run (unchanged_outcome).
+
 Kept apart from claude_review.py, with the standard library only, so that
 test_claude_review_delta.py can check it without the Claude Agent SDK installed.
 """
@@ -19,10 +22,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from claude_review_usage import KEYS
+
 # The earlier reviewed head, as written by the workflow.
 PREVIOUS_FILE = "previous-head.txt"
 # The change from that head to the current one.
 DELTA_FILE = "delta.patch"
+# The approved earlier head whose change this head repeats, as written by the workflow.
+SAME_FILE = "same-change.txt"
+# The model id in the result when no model ran; the workflow names such a review "Unchanged".
+NO_MODEL = "none"
 # A full commit id.
 SHA = re.compile(rb"[0-9a-f]{40}")
 
@@ -44,6 +53,47 @@ def delta_note(review_dir: Path) -> str:
         f"review's comments are in {review_dir}/comments.json. {review_dir}/{DELTA_FILE} is the "
         "change from that head to this one. Review that change in full. The rest of diff.patch was "
         "covered by the earlier review: read it only where the change affects it or an earlier "
-        "comment needs checking, and do not raise again what that review already settled. The "
-        "verdict is still for the whole pull request at this head.\n\n"
+        "comment needs checking, and do not raise again what that review already settled. Raise "
+        "a new problem outside that change only when it is a bug, a security issue or a broken "
+        "hard rule of the repository that the earlier review missed. The verdict is still for the "
+        "whole pull request at this head.\n\n"
     )
+
+
+def same_change(review_dir: Path) -> str | None:
+    """The approved earlier head when this head carries the same change as it, or None.
+
+    The workflow writes SAME_FILE only when the tickr-merge App approved an earlier head that is
+    an ancestor of this one, the base branch is the one of that approval and descends from its
+    merge base, the run was not asked for by the label claude-review, and the pull request's diff
+    has the same patch id (git patch-id --verbatim, whitespace included) at both heads: the
+    commits since the approval only bring in the base branch, which was reviewed in its own pull
+    requests. Then the head is approved without a model run. Anything else in the file gives None,
+    and so a review."""
+    same_file = review_dir / SAME_FILE
+    if not same_file.is_file():
+        return None
+    previous = same_file.read_bytes().strip()
+    if not SHA.fullmatch(previous):
+        return None
+    return previous.decode()
+
+
+def unchanged_outcome(previous: str) -> dict[str, object]:
+    """The review result for a head that carries the same change as the approved `previous`, in
+    the shape claude_review.py writes: approved, no comments, no model run, no cost."""
+    return {
+        "verdict": "approve",
+        "summary": (
+            f"Same change as {previous}, which this review approved; the commits since then only "
+            "bring in the base branch. Not reviewed again."
+        ),
+        "comments": [],
+        "replies": [],
+        "resolved": [],
+        "model": NO_MODEL,
+        "route": "same change as the approved head",
+        "cost_usd": 0.0,
+        "turns": 0,
+        "tokens": dict.fromkeys(KEYS, 0),
+    }

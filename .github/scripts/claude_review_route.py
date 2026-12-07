@@ -28,10 +28,24 @@ def load_patterns(text: str) -> list[str]:
     ]
 
 
+# Starts a pattern that takes paths out of the critical ones (for example "!ops/*.md").
+EXCLUDE = "!"
+
+
 def critical_paths(paths: list[str], patterns: list[str]) -> list[str]:
-    """The changed paths that match a pattern, in their order. Matching is case-sensitive and a
-    "*" also matches "/", so "src/tickr/broker/*" covers every file below that folder."""
-    return [path for path in paths if any(fnmatchcase(path, p) for p in patterns)]
+    """The changed paths that match a pattern and no exclusion, in their order. Matching is
+    case-sensitive and a "*" also matches "/", so "src/tickr/broker/*" covers every file below
+    that folder. A pattern starting with "!" is an exclusion: a path it matches is not critical,
+    whatever other pattern also matches it, so documentation inside a critical folder can be left
+    to the triage. An exclusion only narrows the list; with no other pattern it matches nothing."""
+    includes = [p for p in patterns if not p.startswith(EXCLUDE)]
+    excludes = [p[len(EXCLUDE):] for p in patterns if p.startswith(EXCLUDE)]
+    return [
+        path
+        for path in paths
+        if any(fnmatchcase(path, p) for p in includes)
+        and not any(fnmatchcase(path, p) for p in excludes)
+    ]
 
 
 def decide_without_triage(

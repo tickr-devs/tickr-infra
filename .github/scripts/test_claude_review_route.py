@@ -48,6 +48,18 @@ class CriticalPathsTest(unittest.TestCase):
     def test_case_sensitive(self) -> None:
         self.assertEqual(critical_paths(["SRC/tickr/store.py"], PATTERNS), [])
 
+    def test_exclusion_takes_a_path_out(self) -> None:
+        patterns = ["ops/*", "!ops/*.md"]
+        paths = ["ops/aws/bot/main.tf", "ops/aws/bot/README.md", "ops/aws/bot/files/Caddyfile"]
+        self.assertEqual(critical_paths(paths, patterns),
+                         ["ops/aws/bot/main.tf", "ops/aws/bot/files/Caddyfile"])
+
+    def test_exclusion_wins_over_an_exact_pattern(self) -> None:
+        self.assertEqual(critical_paths(["ops/x.md"], ["ops/x.md", "!ops/*.md"]), [])
+
+    def test_exclusion_alone_matches_nothing(self) -> None:
+        self.assertEqual(critical_paths(["README.md", "ops/x.tf"], ["!*.md"]), [])
+
     def test_no_patterns_no_match(self) -> None:
         self.assertEqual(critical_paths(["src/tickr/store.py"], []), [])
 

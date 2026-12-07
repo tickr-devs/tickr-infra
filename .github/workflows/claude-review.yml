@@ -14,7 +14,9 @@ name: claude-review
 # verdict also dismisses the App's earlier approvals and records the reviewed head with an App
 # comment. Drafts are skipped. A re-review of a later head that descends from the last head the
 # App approved or recorded reads the change since that head in full and the rest only where the
-# change affects it (.github/scripts/claude_review_delta.py).
+# change affects it (.github/scripts/claude_review_delta.py); when the commits since an approved
+# head only bring in the base branch, the head is approved without a model run. A review waits a
+# minute before it starts, so a quick follow-up push replaces it before anything is paid for.
 #
 # One reviewer: this file and .github/scripts/claude_review*.py live only in tickr-infra. Each
 # other repository has a small .github/workflows/claude-review.yml that calls this one, passing
@@ -137,7 +139,17 @@ jobs:
       # The merge App's bot account (the App tickr-merge, TICKR_MERGE_APP_ID); its reviews mark
       # the heads already reviewed.
       MERGE_APP_LOGIN: tickr-merge[bot]
+      # opened, synchronize, labeled, ...: a labeled run is a pass someone asked for.
+      EVENT_ACTION: ${{ github.event.action }}
     steps:
+      # Pushes often come in bursts (a fix, then a follow-up a minute later). Waiting here first
+      # lets a newer push cancel this run through the concurrency group above before any model
+      # call is paid for, instead of in the middle of a review.
+      - name: Wait for further pushes
+        env:
+          # Seconds to wait before the review starts; a push within them replaces this run.
+          SETTLE_SECONDS: 60
+        run: sleep "$SETTLE_SECONDS"
       # The pull request's base branch: its rules, review instructions and critical paths.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,12 +241,14 @@ jobs:
           last=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews?per_page=100" \
             --jq '.[] | select(.user.login == env.MERGE_APP_LOGIN)
               | [.submitted_at, .commit_id,
+                 (if (.body // "") | startswith("Approved by Claude review") then "approved"
+                  else "other" end),
                  (((.body // "")
                    | capture(" against (?<b>[^ @]+)@(?<m>[0-9a-f]{40})[.]$")
                    | .b + " " + .m) // "- -")]
               | join(" ")' \
             | sort | tail -n 1) || last=""
-          read -r _ previous previous_base previous_merge_base <<< "$last" || true
+          read -r _ previous previous_state previous_base previous_merge_base <<< "$last" || true
           base_status=unknown
           if [ -n "$merge_base" ] && [ "$previous_base" = "$BASE_REF" ] \
               && [[ "$previous_merge_base" =~ ^[0-9a-f]{40}$ ]]; then
@@ -249,6 +263,25 @@ jobs:
                 -H "Accept: application/vnd.github.diff" > "$REVIEW_DIR/delta.patch"; then
               echo "$previous" > "$REVIEW_DIR/previous-head.txt"
               echo "Re-review of the changes since $previous" >> "$GITHUB_STEP_SUMMARY"
+              # An approved head whose pull request diff has the same patch id (whitespace
+              # included) as this head's: the commits since only bring in the base branch, so this
+              # head is approved without a model run (.github/scripts/claude_review_delta.py,
+              # same_change). Not for a pass asked for with the label claude-review; any failure
+              # here gives a review.
+              approved_patch="$RUNNER_TEMP/approved.patch"
+              if [ "$previous_state" = approved ] && [ "$EVENT_ACTION" != labeled ] \
+                  && gh api "repos/$GH_REPO/compare/$previous_merge_base...$previous" \
+                    -H "Accept: application/vnd.github.diff" > "$approved_patch"; then
+                approved_id=$(git patch-id --verbatim < "$approved_patch" | cut -d' ' -f1) \
+                  || approved_id=""
+                current_id=$(git patch-id --verbatim < "$REVIEW_DIR/diff.patch" | cut -d' ' -f1) \
+                  || current_id=""
+                if [ -n "$approved_id" ] && [ "$approved_id" = "$current_id" ]; then
+                  echo "$previous" > "$REVIEW_DIR/same-change.txt"
+                  echo "Same change as the approved $previous" >> "$GITHUB_STEP_SUMMARY"
+                fi
+              fi
+              rm -f "$approved_patch"
             else
               rm -f "$REVIEW_DIR/delta.patch"
             fi
@@ -303,9 +336,14 @@ jobs:
           turns=$(jq -r .turns "$result")
           model=$(jq -r .model "$result")
           route=$(jq -r .route "$result")
-          # The family name of the model id, capitalised: claude-opus-5-5 gives Opus.
-          [[ "$model" =~ ^claude-([a-z]+)- ]] || { echo "unknown model: $model"; exit 1; }
-          model_name="${BASH_REMATCH[1]^}"
+          # The family name of the model id, capitalised: claude-opus-5-5 gives Opus. "none" is a
+          # head approved without a model run because it repeats the approved change.
+          if [ "$model" = none ]; then
+            model_name=Unchanged
+          else
+            [[ "$model" =~ ^claude-([a-z]+)- ]] || { echo "unknown model: $model"; exit 1; }
+            model_name="${BASH_REMATCH[1]^}"
+          fi
           body="**Claude review ($model_name): $title** at $HEAD_SHA
 
           $(jq -r .summary "$result")
