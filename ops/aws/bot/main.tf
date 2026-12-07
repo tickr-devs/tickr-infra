@@ -112,6 +112,19 @@ resource "aws_secretsmanager_secret_policy" "bot_apns" {
   policy     = data.aws_iam_policy_document.bot_apns.json
 }
 
+# The Massive key (MASSIVE_API_KEY) as a JSON object of its own, for the same reason as
+# tickr-bot/apns: tickr-bot/env cannot be read back to add a name to it. Written whole by the
+# owner from his Mac (README) and merged by tickr-secrets; same read policy as tickr-bot/env.
+resource "aws_secretsmanager_secret" "bot_massive" {
+  name        = "tickr-bot/massive"
+  description = "Tickr bot Massive key variable, JSON object of NAME to value; read only by the bot server role"
+}
+
+resource "aws_secretsmanager_secret_policy" "bot_massive" {
+  secret_arn = aws_secretsmanager_secret.bot_massive.arn
+  policy     = data.aws_iam_policy_document.bot_env.json
+}
+
 # tickr-auth's credential variables (its grant signing key, data key, revoke token) as one JSON
 # object {"NAME": "value"}: a secret of its own, written into /run/tickr-auth/env for the
 # tickr-auth account only, so the bot's account never holds them. Created empty and filled by the
@@ -154,7 +167,7 @@ data "aws_iam_policy_document" "bot" {
     sid     = "ReadOwnSecret"
     actions = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.bot_env.arn, aws_secretsmanager_secret.bot_apns.arn,
-    aws_secretsmanager_secret.auth_env.arn]
+    aws_secretsmanager_secret.bot_massive.arn, aws_secretsmanager_secret.auth_env.arn]
   }
   # The managed SSM policy allows reading any parameter; the server needs none.
   statement {

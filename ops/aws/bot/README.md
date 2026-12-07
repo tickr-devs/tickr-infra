@@ -21,7 +21,8 @@ monthly cost at the same time.
 | `aws_security_group.bot` | Port 443 in, nothing else. No SSH: sessions through SSM. |
 | `aws_secretsmanager_secret.bot_env` (`tickr-bot/env`) | The bot's credential variables, filled by the owner. A resource policy denies reading the value to every principal but the server role, account admins included (they can still write it, and change the policy on the record). This guards the API call only: anyone allowed to open an SSM session on the server gets a shell there and can read the value through the server role. CloudTrail records every session, so keep SSM session rights to the owner. |
 | `aws_secretsmanager_secret.bot_apns` (`tickr-bot/apns`) | The Apple push key variables (`TICKR_APNS_KEY_ID`, `TICKR_APNS_TEAM_ID`, `TICKR_APNS_KEY`), with the same read policy. A separate secret because `tickr-bot/env` cannot be read back to add names to it; this one is written whole on its own. `tickr-secrets` merges both and refuses a name present in both; while it has no value the server runs without push. |
-| `aws_iam_role.bot` | SSM sessions, read of those two secrets and `tickr-auth/env` (below), one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
+| `aws_secretsmanager_secret.bot_massive` (`tickr-bot/massive`) | The Massive key (`MASSIVE_API_KEY`), with the same read policy as `tickr-bot/env`, for the same reason as `tickr-bot/apns`: written whole on its own. `tickr-secrets` merges it; a name also in `tickr-bot/env` must hold the same value. About $0.40 a month. |
+| `aws_iam_role.bot` | SSM sessions, read of those three secrets and `tickr-auth/env` (below), one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
 | Alarms `tickr-bot-system-check`, `tickr-bot-instance-check` | AWS hardware failure: the server is recovered onto new hardware and the owner is mailed. Operating system hung: mail only (a reboot is the owner's call while a position may be open). |
 | Alarm `tickr-bot-cpu-surplus-charged` | Any hour in which CPU above the t3 baseline was billed: the signal to resize on measured load. About 0.10 USD a month (one standard alarm). |
 | Metadata: hop limit 1 and `tickr-imds-block.service` | Only root's host units (secrets, heartbeat, image pull) reach the server role; the containers' accounts (host networking, uids `service_uid` and `auth_uid`) are refused the metadata address. |
@@ -76,6 +77,28 @@ base64 -i "$K" | tr -d '\n' \
 ```
 
 Then load it as above (`sudo systemctl restart tickr-secrets`).
+
+### Massive key
+
+`MASSIVE_API_KEY` goes from the Mac's `~/.config/tickr/env` to `tickr-bot/massive`; Python reads
+the one line and writes the JSON to the CLI's stdin, so the value never lands in an argument, a
+file or the shell history, and the Mac never reads the secret back:
+
+```sh
+python3 -I -c 'import json,os,re,sys
+t=open(os.path.expanduser("~/.config/tickr/env")).read()
+m=re.search(r"^(?:export )?MASSIVE_API_KEY=([\x27\x22]?)(.+?)\1$",t,re.M)
+sys.exit("MASSIVE_API_KEY not in ~/.config/tickr/env") if not m else print(json.dumps({"MASSIVE_API_KEY":m.group(2)}))' \
+  | aws secretsmanager put-secret-value --secret-id tickr-bot/massive --secret-string file:///dev/stdin \
+      --query VersionId --output text
+```
+
+Order: `terraform apply` first (it creates the secret and lets the server role read it), then the
+write. Right after the write, run `sudo systemctl restart tickr-secrets` and read its line. If it
+says `MASSIVE_API_KEY: different values in tickr-bot/env and tickr-bot/massive`, the old env
+file still serves the running server, but `/run` is memory: a reboot would leave no env file and
+the bot would not start. Before any reboot, write `tickr-bot/env` whole again from the Mac file
+(above), so both hold the same key.
 
 ## Changes on a running server
 

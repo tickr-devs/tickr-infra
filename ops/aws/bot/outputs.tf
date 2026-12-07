@@ -18,6 +18,11 @@ output "apns_secret" {
   value       = aws_secretsmanager_secret.bot_apns.name
 }
 
+output "massive_secret" {
+  description = "Secrets Manager secret the owner fills with the Massive key variable (README)."
+  value       = aws_secretsmanager_secret.bot_massive.name
+}
+
 output "offsite_telegram_secret" {
   description = "Secrets Manager secret the owner fills with the off-server alarm's Telegram variables (README, Off-server alarm)."
   value       = aws_secretsmanager_secret.offsite_telegram.name
