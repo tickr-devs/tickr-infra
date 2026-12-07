@@ -93,7 +93,12 @@ sys.exit("MASSIVE_API_KEY not in ~/.config/tickr/env") if not m else print(json.
       --query VersionId --output text
 ```
 
-Then load it as above (`sudo systemctl restart tickr-secrets`).
+Order: `terraform apply` first (it creates the secret and lets the server role read it), then the
+write. Right after the write, run `sudo systemctl restart tickr-secrets` and read its line. If it
+says `MASSIVE_API_KEY: different values in tickr-bot/env and tickr-bot/massive`, the old env
+file still serves the running server, but `/run` is memory: a reboot would leave no env file and
+the bot would not start. Before any reboot, write `tickr-bot/env` whole again from the Mac file
+(above), so both hold the same key.
 
 ## Changes on a running server
 
