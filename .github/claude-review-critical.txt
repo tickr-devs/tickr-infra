@@ -3,11 +3,16 @@
 # claude-review workflow. One pattern per line, matched case-sensitively against every changed
 # path (old and new names); "*" also matches "/", so a folder pattern covers new files in it.
 # A line starting with "!" takes the paths it matches out of the list again.
-# The list is a floor for the code where a mistake costs most: trading, the broker keys, sign-in
-# and the bot's startup. A pull request that matches nothing is triaged by meaning (TRIAGE_TASK),
-# and the triage sends anything of that kind to the same model. A new folder or file of such code
-# gets a pattern in the pull request that adds it.
+# The list is a floor for the code where a mistake costs most: trading, the broker keys, sign-in,
+# the bot's startup, and the review gate that enforces this floor. A pull request that matches
+# nothing is triaged by meaning (TRIAGE_TASK), and the triage sends anything of that kind to the
+# same model. A new folder or file of such code gets a pattern in the pull request that adds it.
 
+# The review gate: who reviews, with which model, and what approves and queues a pull request.
+# Without it here a change that removes this floor would itself skip the critical-path model.
+.github/claude-review*
+.github/workflows/claude-review.yml
+.github/scripts/claude_review*
 # The bot's server: it holds the broker keys, starts the bot and runs sign-in.
 ops/aws/bot/*
 # Its documentation: a Markdown file changes no server, so the triage decides by meaning.
