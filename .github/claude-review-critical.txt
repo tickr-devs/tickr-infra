@@ -13,6 +13,7 @@
 .github/claude-review*
 .github/workflows/claude-review.yml
 .github/scripts/claude_review*
+.github/scripts/claude-review*
 # The bot's server: it holds the broker keys, starts the bot and runs sign-in.
 ops/aws/bot/*
 # Its documentation: a Markdown file changes no server, so the triage decides by meaning.

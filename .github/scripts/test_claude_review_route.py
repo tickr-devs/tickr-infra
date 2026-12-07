@@ -174,6 +174,7 @@ class CriticalFileTest(unittest.TestCase):
             ".github/workflows/claude-review.yml",
             ".github/scripts/claude_review.py",
             ".github/scripts/claude_review_route.py",
+            ".github/scripts/claude-review-requirements.txt",
         ]
         self.assertEqual(critical_paths(known, patterns), known)
 
