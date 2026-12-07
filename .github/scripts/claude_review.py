@@ -26,10 +26,6 @@ DEFAULT_MODEL: that is the accepted risk. The critical-paths file narrows it: it
 and files where a mistake costs most, as a floor that always gets CRITICAL_MODEL, not as a
 complete inventory of critical code.
 
-A head that carries the same change as the last head the tickr-merge App approved (the commits
-since only bring in the base branch; see claude_review_delta.same_change) is approved without a
-model run.
-
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
 a summary, the line comments, the replies in the reviewer's own open threads (see
 claude_review_threads), the ids of earlier comments the head fixes ("resolved"), the model
@@ -63,7 +59,7 @@ from claude_agent_sdk import (
     query,
     tool,
 )
-from claude_review_delta import delta_note, same_change, unchanged_outcome
+from claude_review_delta import delta_note
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import choose, load_patterns
 from claude_review_threads import THREAD_RULE, open_thread_ids, reply_refusal
@@ -342,9 +338,6 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]
 
 
 async def review(review_dir: Path, instructions: str) -> dict[str, object]:
-    approved = same_change(review_dir)
-    if approved is not None:
-        return unchanged_outcome(approved)
     model, route, triage_cost, triage_usage = await choose_model(review_dir)
     result = await ask(
         model,
