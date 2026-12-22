@@ -52,8 +52,10 @@ name: claude-review
 #   accepts only this workflow's pull_request_target runs in the tickr-devs repositories.
 # - With "subscription" the Claude CLI signs in with CLAUDE_CODE_OAUTH_TOKEN, a long-lived token of
 #   one Claude subscription. It is stored only as a secret of each repository's environment
-#   claude-review, whose deployment branch rule admits the main branch alone. A pull_request_target
-#   run counts as main; a workflow changed on another branch does not, so it cannot read the token.
+#   claude-review, whose deployment branch rule admits the main branch alone. The rule is matched
+#   against the run's GITHUB_REF. For pull_request_target that is the default branch, main, whatever
+#   the pull request's base; for a push or pull_request run it is that branch or refs/pull/N/merge,
+#   so a workflow changed on another branch cannot read the token.
 #   An organization or repository secret of that name would have no such limit: do not create one.
 #   ops/github/claude-review-token.sh creates the environments and stores the token.
 # - Approving and queueing use a token of the GitHub App whose id is the variable
@@ -131,7 +133,8 @@ jobs:
       id-token: write
     # Holds CLAUDE_CODE_OAUTH_TOKEN (see "Safety"). Only for the subscription: naming an environment
     # changes the subject of the job's OIDC token, which the Claude API federation reads; an empty
-    # name means no environment. deployment: false keeps reviews out of the deployment history.
+    # name means no environment. deployment: false keeps reviews out of the deployment history; the
+    # environment's branch rule still applies.
     environment:
       name: ${{ vars.CLAUDE_REVIEW_BILLING == 'subscription' && 'claude-review' || '' }}
       deployment: false

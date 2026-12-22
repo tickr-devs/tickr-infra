@@ -17,12 +17,20 @@ REPOSITORIES="tickr-infra tickr-bot tickr-web tickr-ios"
 # The environment and the secret that .github/workflows/claude-review.yml reads.
 ENVIRONMENT=claude-review
 SECRET=CLAUDE_CODE_OAUTH_TOKEN
-# The only branch whose runs may read the secret (a pull_request_target run counts as it).
+# The only branch whose runs may read the secret. A pull_request_target run has the default branch
+# as its ref, so the reviews of all pull requests are admitted.
 BRANCH=main
 # How a token of `claude setup-token` starts; an API key or a cut-off paste does not.
 TOKEN_PREFIX=sk-ant-oat
 # Seconds to wait for a further line of the same paste.
 PASTE_SECONDS=1
+
+for command in gh claude; do
+  if ! command -v "$command" > /dev/null; then
+    echo "$command is not installed or not in PATH; nothing was changed." >&2
+    exit 1
+  fi
+done
 
 printf 'Paste the token from "claude setup-token" (it stays hidden), then press Enter: '
 IFS= read -rs token
@@ -35,11 +43,14 @@ case "$token" in
   *) echo "That is not a token of claude setup-token; nothing was changed." >&2; exit 1 ;;
 esac
 
-# One short request with the token alone, so that a cut-off or revoked token is never stored.
+# One short request, so that a cut-off or revoked token is never stored. The environment is emptied
+# first: another credential or a cloud-provider switch exported in this shell would be used instead
+# of the token. Claude's own message says why a check failed; it does not contain the token.
 echo "Checking the token with one short request..."
-if ! CLAUDE_CODE_OAUTH_TOKEN="$token" env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
-    claude -p "Answer with the word ok." --setting-sources "" < /dev/null > /dev/null 2>&1; then
-  echo "Claude refused the token (or the subscription is at its limit); nothing was changed." >&2
+if ! answer=$(printf '%s\n' "$token" | env -i HOME="$HOME" PATH="$PATH" \
+    bash -c 'IFS= read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN
+      exec claude -p "Answer with the word ok." --setting-sources "" < /dev/null' 2>&1); then
+  echo "The check failed, nothing was changed. Claude said: $answer" >&2
   exit 1
 fi
 

@@ -42,7 +42,7 @@ class SelectBillingTest(unittest.TestCase):
             select_billing(environ)
 
     def test_another_value_is_refused_without_naming_the_token(self) -> None:
-        for value in ("max", "API", "Subscription"):
+        for value in ("max", "API", "Subscription", "subscription ", "subscription\n", " "):
             with self.assertRaises(ValueError) as caught:
                 select_billing(environment(REVIEW_BILLING=value))
             self.assertIn(repr(value), str(caught.exception))
