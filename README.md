@@ -8,6 +8,7 @@ tickr-devs/Tickr on 2026-11-27 with its history:
 | `ops/aws/bot` | the bot server (api.tickr.bot), its data disk, the release image registry and the GitHub OIDC role tickr-bot pushes images with |
 | `ops/aws/web` | the tickr.bot web server, its bucket and SES |
 | `ops/aws/account` | account-wide settings |
+| `ops/github` | the owner's script that stores the Claude subscription token for the pull request reviews |
 
 The training stack (`ops/aws/training`) stays in tickr-bot next to the research code it runs.
 Each folder's README says how to apply it. Applying is always the owner's step on his Mac; CI only

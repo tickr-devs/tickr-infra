@@ -175,6 +175,7 @@ class CriticalFileTest(unittest.TestCase):
             ".github/scripts/claude_review.py",
             ".github/scripts/claude_review_route.py",
             ".github/scripts/claude-review-requirements.txt",
+            "ops/github/claude-review-token.sh",
         ]
         self.assertEqual(critical_paths(known, patterns), known)
 
