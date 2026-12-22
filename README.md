@@ -24,6 +24,9 @@ variables > Actions > Variables) chooses for all four repositories, from the nex
 | `api`, or no variable | the Claude API account |
 | `subscription` | the Claude subscription whose token `ops/github/claude-review-token.sh` stored |
 
+Any other value (`Subscription` too), or `subscription` without a stored token, is refused: every
+review fails, with that cause in its log, until the variable is fixed.
+
 The footer of each review says which one paid. A review never falls back to the other source: when
 the chosen one has run out, the review fails and the pull request stays out of the merge queue.
 Change the value, then add the label `claude-review` to the pull request to run its review again.
