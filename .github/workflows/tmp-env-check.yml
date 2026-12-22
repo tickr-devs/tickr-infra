@@ -1,0 +1,18 @@
+name: tmp-env-check
+on:
+  push:
+    branches: [claude/project-thread-29ze3c]
+permissions: {}
+jobs:
+  empty:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    environment: ${{ vars.CLAUDE_REVIEW_BILLING == 'subscription' && 'claude-review' || '' }}
+    steps:
+      - name: Print the token's subject claim only
+        run: |
+          curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=check" | jq -r .value | cut -d. -f2 \
+            | python3 -c 'import sys,base64,json; s=sys.stdin.read().strip(); c=json.loads(base64.urlsafe_b64decode(s+"="*(-len(s)%4))); print("sub", c["sub"], "environment", c.get("environment"))'
