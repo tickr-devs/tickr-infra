@@ -19,7 +19,8 @@ name: claude-review
 #
 # One reviewer: this file and .github/scripts/claude_review*.py live only in tickr-infra. Each
 # other repository has a small .github/workflows/claude-review.yml that calls this one, passing
-# only the secret TICKR_MERGE_APP_KEY by name (never `secrets: inherit`), from a job that grants
+# only the secrets TICKR_MERGE_APP_KEY and CLAUDE_CODE_OAUTH_TOKEN by name (never
+# `secrets: inherit`), from a job that grants
 # contents: write, pull-requests: write, issues: write and id-token: write (the jobs here can
 # only keep or narrow that). The github context (event, repository, pull request) is the
 # caller's.
@@ -42,10 +43,19 @@ name: claude-review
 #   environment. Every symlink in the head is removed first, so no search can walk out of
 #   review/. It can only record line comments, replies in this workflow's own open review
 #   threads and a verdict; this workflow posts them.
-# - The Claude API is reached through workload identity federation (the job's OIDC token is
-#   exchanged for a short-lived Claude API token); no API key is stored in GitHub. The rule,
+# - The organization variable CLAUDE_REVIEW_BILLING chooses what pays for the reviews of all the
+#   repositories: "api" (also when unset) or "subscription"
+#   (.github/scripts/claude_review_billing.py). A new value applies from the next review on.
+# - With "api" the Claude API is reached through workload identity federation (the job's OIDC token
+#   is exchanged for a short-lived Claude API token); no API key is stored in GitHub. The rule,
 #   service account, workspace and organization below are identifiers, not secrets: the rule
 #   accepts only this workflow's pull_request_target runs in the tickr-devs repositories.
+# - With "subscription" the Claude CLI signs in with CLAUDE_CODE_OAUTH_TOKEN, a long-lived token of
+#   one Claude subscription. It is stored only as a secret of each repository's environment
+#   claude-review, whose deployment branch rule admits the main branch alone. A pull_request_target
+#   run counts as main; a workflow changed on another branch does not, so it cannot read the token.
+#   An organization or repository secret of that name would have no such limit: do not create one.
+#   ops/github/claude-review-token.sh creates the environments and stores the token.
 # - Approving and queueing use a token of the GitHub App whose id is the variable
 #   TICKR_MERGE_APP_ID and whose key is the secret TICKR_MERGE_APP_KEY, fetched only after the
 #   review has finished, in a separate job that runs no third-party Python. A queue entry or
@@ -63,6 +73,12 @@ on:
       TICKR_MERGE_APP_KEY:
         description: Private key of the tickr-merge GitHub App, used only by the queue job.
         required: true
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: >-
+          Token of the Claude subscription, used only by the review job when CLAUDE_REVIEW_BILLING
+          is "subscription". Its value comes from the caller's environment claude-review; the
+          caller still has to pass the name, or the job sees an empty string.
+        required: false
 # The workflow token can do nothing by default; each job asks for what it needs.
 permissions: {}
 jobs:
@@ -113,6 +129,12 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
+    # Holds CLAUDE_CODE_OAUTH_TOKEN (see "Safety"). Only for the subscription: naming an environment
+    # changes the subject of the job's OIDC token, which the Claude API federation reads; an empty
+    # name means no environment. deployment: false keeps reviews out of the deployment history.
+    environment:
+      name: ${{ vars.CLAUDE_REVIEW_BILLING == 'subscription' && 'claude-review' || '' }}
+      deployment: false
     # Pinned: the hashed requirements are built for this image's Python 3.12.
     runs-on: ubuntu-24.04
     # The last resort: reaching it cancels the job with nothing posted, no cost and no cause in the
@@ -272,6 +294,13 @@ jobs:
       - name: Review
         id: review
         env:
+          # What pays: "api", "subscription" or empty (api). The script removes the credentials of
+          # the other source before Claude starts.
+          REVIEW_BILLING: ${{ vars.CLAUDE_REVIEW_BILLING }}
+          # Empty unless the subscription pays.
+          CLAUDE_CODE_OAUTH_TOKEN: >-
+            ${{ vars.CLAUDE_REVIEW_BILLING == 'subscription'
+            && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           ANTHROPIC_FEDERATION_RULE_ID: fdrl_01EXBRLyXZyLUBGHmZRApQkv
           ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01LTu7ZvnUHKjERLCouaEcTf
           ANTHROPIC_WORKSPACE_ID: wrkspc_011WNxJSnumaPBj9wPoZeV48
@@ -303,6 +332,13 @@ jobs:
           esac
           # Rounded to cents.
           cost=$(jq -r '.cost_usd * 100 | round / 100' "$result")
+          # The SDK reports the cost at API prices whatever pays; a subscription is not charged it.
+          billing=$(jq -r .billing "$result")
+          case "$billing" in
+            api) paid="API account" ;;
+            subscription) paid="at API prices, paid by the subscription" ;;
+            *) echo "unknown billing: $billing"; exit 1 ;;
+          esac
           # Tokens of the triage and the review together: new input, written to the prompt
           # cache, read from the cache, output. "not reported" when the SDK did not give them.
           tokens=$(jq -r 'if .tokens == null then "tokens not reported" else .tokens
@@ -319,7 +355,7 @@ jobs:
 
           $(jq -r .summary "$result")
 
-          <sub>.github/workflows/claude-review.yml · $model ($route) · $turns turns · cost \$$cost · $tokens</sub>"
+          <sub>.github/workflows/claude-review.yml · $model ($route) · $turns turns · cost \$$cost ($paid) · $tokens</sub>"
           # On "changes", one review with every line comment; a comment on a line outside the diff
           # makes GitHub refuse the whole review, so then the comments go into the body instead.
           # An approval opens no threads: any notes go into the body.
@@ -351,7 +387,7 @@ jobs:
           echo "model_name=$model_name" >> "$GITHUB_OUTPUT"
           echo "resolved=$(jq -c '[.resolved[] | select(type == "number")]' "$result")" \
             >> "$GITHUB_OUTPUT"
-          echo "Claude review: $title at $HEAD_SHA, cost \$$cost" >> "$GITHUB_STEP_SUMMARY"
+          echo "Claude review: $title at $HEAD_SHA, cost \$$cost ($paid)" >> "$GITHUB_STEP_SUMMARY"
   claude-review-resolve:
     # Resolves the threads of earlier comments that the reviewed head fixes. A separate job because
     # resolving a review thread with the workflow token needs contents: write, which the review

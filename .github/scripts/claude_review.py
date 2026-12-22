@@ -29,11 +29,13 @@ critical code.
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
 a summary, the line comments, the replies in the reviewer's own open threads (see
 claude_review_threads), the ids of earlier comments the head fixes ("resolved"), the model
-and why it was chosen, and the run's cost and tokens; the workflow posts it.
+and why it was chosen, what paid for the run, and its cost and tokens; the workflow posts it.
 
-The Claude API is reached through workload identity federation: the job's GitHub OIDC token,
-kept fresh in a file because it expires after five minutes, is exchanged by the SDK for a
-short-lived Claude API token. Only named variables are read from the environment.
+claude_review_billing chooses what pays. With the API account, Claude is reached through workload
+identity federation: the job's GitHub OIDC token, kept fresh in a file because it expires after
+five minutes, is exchanged by the SDK for a short-lived Claude API token. With the subscription,
+the SDK uses the token in CLAUDE_CODE_OAUTH_TOKEN and no OIDC token is requested. Only named
+variables are read from the environment.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ from claude_agent_sdk import (
     query,
     tool,
 )
+from claude_review_billing import API, select_billing
 from claude_review_delta import delta_note
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import choose, load_patterns
@@ -362,19 +365,30 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
 
 
 async def main() -> None:
+    try:
+        billing = select_billing(os.environ)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+    print(f"billing: {billing}")
     review_dir = Path(os.environ["REVIEW_DIR"])
-    token_file = Path(os.environ["ANTHROPIC_IDENTITY_TOKEN_FILE"])
     # Taken out of the environment so the Claude process never inherits them.
     request_url = os.environ.pop("ACTIONS_ID_TOKEN_REQUEST_URL")
     request_token = os.environ.pop("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-    write_token(token_file, await asyncio.to_thread(fetch_oidc_token, request_url, request_token))
-    refresher = asyncio.create_task(keep_token_fresh(token_file, request_url, request_token))
-    try:
-        instructions = Path(os.environ["REVIEW_INSTRUCTIONS"]).read_text(encoding="utf-8")
+    instructions = Path(os.environ["REVIEW_INSTRUCTIONS"]).read_text(encoding="utf-8")
+    if billing == API:
+        token_file = Path(os.environ["ANTHROPIC_IDENTITY_TOKEN_FILE"])
+        write_token(
+            token_file, await asyncio.to_thread(fetch_oidc_token, request_url, request_token)
+        )
+        refresher = asyncio.create_task(keep_token_fresh(token_file, request_url, request_token))
+        try:
+            outcome = await review(review_dir, instructions)
+        finally:
+            refresher.cancel()
+            token_file.unlink(missing_ok=True)
+    else:
         outcome = await review(review_dir, instructions)
-    finally:
-        refresher.cancel()
-        token_file.unlink(missing_ok=True)
+    outcome["billing"] = billing
     (review_dir / "result.json").write_text(json.dumps(outcome))
     print(f"model {outcome['model']} ({outcome['route']}), "
           f"verdict {outcome['verdict']}, {len(comments)} line comments, "
