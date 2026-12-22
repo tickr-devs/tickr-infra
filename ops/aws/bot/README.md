@@ -231,14 +231,16 @@ Nothing on a server that is down can tell anyone, so when `tickr-bot-heartbeat` 
 it mails the owner (SNS), and the function `tickr-bot-offsite-alarm` (`offsite.tf`,
 `offsite/index.mjs`) sends a Telegram message, an alert push to every device and, while a Live
 Activity is live, its red "Bot silent" alarm. What it sends is the bot watchdog's file
-(tickr-bot `[offsite_alarm]`, `runtime/offsite.py`): the texts and one ready push per device
-token, no credential. `tickr-heartbeat` copies it to the bucket `tickr-bot-offsite-<account>`
+(tickr-bot `[offsite_alarm]`, `runtime/offsite.py`): the texts, one ready push per device
+token (`pushes`) and, while the card listens on broadcast channels, the card's alarm once per
+channel (`channel_pushes`, sent to `/4/broadcasts/apps/<bundle>` with `apns-channel-id`; the log
+shows it as `channel liveactivity <status>`, never the channel id), no credential. `tickr-heartbeat` copies it to the bucket `tickr-bot-offsite-<account>`
 when it changed, with curl signing the request (the AWS CLI is too heavy every 10 seconds; the
 role's credentials reach curl on stdin, never on its command line). The function reads
 `tickr-bot/apns` and its own `tickr-bot/offsite-telegram`, never `tickr-bot/env`. It sends no
 push from a file whose `written_at` is more than `offsite_max_age_seconds` old (the watchdog
-stopped before the server, so its tokens may be stale; Telegram still goes out) and skips a token
-past its `expires_at`. When the server
+stopped before the server, so its tokens and channels may be stale; Telegram still goes out) and
+skips a token past its `expires_at` (a channel push has none). When the server
 answers again, the bot's next Live Activity push puts the card back by itself.
 
 Cost: about $0.30 a month for the high-resolution alarm, $0.40 for the Telegram secret, about
