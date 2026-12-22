@@ -1,0 +1,21 @@
+name: tmp-env-check
+on:
+  push:
+    branches: [claude/project-thread-29ze3c]
+permissions: {}
+jobs:
+  refused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: claude-review
+    env:
+      SET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - run: echo "secret readable $SET"
+  no-environment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      SET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - run: echo "secret readable $SET"
