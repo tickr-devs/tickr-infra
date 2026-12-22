@@ -78,8 +78,9 @@ function checked(doc) {
     if (!fields.every(filled) || !APNS_HOSTS.has(push.host)) throw new FileRefused("push");
     if (push.expires_at !== null && !Number.isInteger(push.expires_at)) throw new FileRefused("expires_at");
   }
-  // Written by a later bot than the first layout: a file without it has no channel push.
-  const channels = doc.channel_pushes ?? [];
+  // Written by a later bot than the first layout: a file without the key has no channel push; a
+  // key that is there but not a list is refused.
+  const channels = doc.channel_pushes === undefined ? [] : doc.channel_pushes;
   if (!Array.isArray(channels)) throw new FileRefused("channel_pushes");
   for (const push of channels) {
     const fields = [push?.bundle, push?.channel, push?.push_type, push?.priority, push?.payload];
@@ -128,8 +129,8 @@ function send(session, push, jwt, now) {
   } catch {
     return Promise.resolve("error payload");
   }
-  // A channel push (`channel_pushes`) or a device push (`pushes`).
-  const headers = push.channel ? {
+  // A channel push (from `channel_pushes`) or a device push (from `pushes`), told by its list.
+  const headers = push.broadcast ? {
     ":method": "POST",
     ":path": `${BROADCAST_PATH}${push.bundle}`,
     authorization: `bearer ${jwt}`,
@@ -175,7 +176,7 @@ async function pushAll(pushes, now) {
     try {
       const mine = pushes.filter((p) => p.host === host);
       const sent = await Promise.all(mine.map((push) => send(session, push, jwt, now)));
-      return mine.map((push, i) => `${push.channel ? "channel " : ""}${push.push_type} ${sent[i]}`);
+      return mine.map((push, i) => `${push.broadcast ? "channel " : ""}${push.push_type} ${sent[i]}`);
     } finally {
       session.destroy();
     }
@@ -206,7 +207,11 @@ function allowed(doc, now, results) {
   }
   const pushes = doc.pushes.filter((push) => push.expires_at == null || push.expires_at > now);
   if (pushes.length < doc.pushes.length) results.push(`expired ${doc.pushes.length - pushes.length}`);
-  return [...pushes, ...doc.channel_pushes];
+  // The list an entry came from decides how it is sent, never a field the file wrote.
+  return [
+    ...pushes.map((push) => ({ ...push, broadcast: false })),
+    ...doc.channel_pushes.map((push) => ({ ...push, broadcast: true })),
+  ];
 }
 
 export async function handler(event) {
