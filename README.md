@@ -13,3 +13,21 @@ tickr-devs/Tickr on 2026-11-27 with its history:
 The training stack (`ops/aws/training`) stays in tickr-bot next to the research code it runs.
 Each folder's README says how to apply it. Applying is always the owner's step on his Mac; CI only
 checks formatting, `terraform validate` and that each server's uid matches its image's user.
+
+## What pays for the pull request reviews
+
+The organization variable `CLAUDE_REVIEW_BILLING` (GitHub > tickr-devs > Settings > Secrets and
+variables > Actions > Variables) chooses for all four repositories, from the next review on:
+
+| Value | Who pays |
+|---|---|
+| `api`, or no variable | the Claude API account |
+| `subscription` | the Claude subscription whose token `ops/github/claude-review-token.sh` stored |
+
+Any other value (`Subscription` too), or `subscription` without a stored token, is refused: every
+review fails, with that cause in its log, until the variable is fixed.
+
+The footer of each review says which one paid. A review never falls back to the other source: when
+the chosen one has run out, the review fails and the pull request stays out of the merge queue.
+Change the value, then add the label `claude-review` to the pull request to run its review again.
+The subscription token is valid for one year; run the script again with a new one before that.
