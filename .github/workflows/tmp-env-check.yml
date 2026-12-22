@@ -9,7 +9,9 @@ jobs:
     timeout-minutes: 2
     permissions:
       id-token: write
-    environment: ${{ vars.CLAUDE_REVIEW_BILLING == 'subscription' && 'claude-review' || '' }}
+    environment:
+      name: ${{ vars.CLAUDE_REVIEW_BILLING == 'subscription' && 'claude-review' || '' }}
+      deployment: false
     steps:
       - name: Print the token's subject claim only
         run: |
