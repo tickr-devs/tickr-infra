@@ -36,7 +36,8 @@ FEDERATION = (
 def select_billing(environ: MutableMapping[str, str]) -> str:
     """The billing source named by REVIEW_BILLING, after removing the other source's credentials
     from `environ`. An unknown source, or a subscription without its token, is a ValueError. The
-    value is compared exactly, as the workflow does when it picks the environment and the token."""
+    value is compared exactly. The workflow's own comparison, which picks the environment and the
+    token, ignores case; a value in another case is refused here."""
     billing = environ.get("REVIEW_BILLING") or API
     if billing == API:
         environ.pop(TOKEN, None)
