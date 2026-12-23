@@ -181,9 +181,13 @@ data "aws_iam_policy_document" "bot" {
   statement {
     sid     = "ReadOwnSecret"
     actions = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.bot_env.arn, aws_secretsmanager_secret.bot_apns.arn,
-    aws_secretsmanager_secret.bot_massive.arn, aws_secretsmanager_secret.auth_env.arn,
-    aws_secretsmanager_secret.keys_env.arn]
+    resources = [
+      aws_secretsmanager_secret.bot_env.arn,
+      aws_secretsmanager_secret.bot_apns.arn,
+      aws_secretsmanager_secret.bot_massive.arn,
+      aws_secretsmanager_secret.auth_env.arn,
+      aws_secretsmanager_secret.keys_env.arn,
+    ]
   }
   # The managed SSM policy allows reading any parameter; the server needs none.
   statement {
