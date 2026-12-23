@@ -137,7 +137,7 @@ variable "offsite_log_days" {
 }
 
 variable "service_uid" {
-  description = "uid and gid of the server's tickr account. Must equal TICKR_UID and TICKR_GID in tickr-bot .github/workflows/server-image.yml (checked by this repo's CI), which builds the image's user with them."
+  description = "uid and gid of the server's tickr account. Must equal TICKR_UID and TICKR_GID in tickr-bot .github/workflows/server-image.yml and [broker_keys] reader_uid in tickr-bot config/bot.toml, the uid the credentials worker accepts on its socket (CI job server-uids checks both), which builds the image's user with them."
   type        = number
   default     = 1500
 }
