@@ -1,0 +1,31 @@
+#!/bin/bash
+# What the tickr-keys account (the credentials worker's uid, host networking) may send: DNS, and
+# HTTPS to other machines, which it needs to check a key with the broker. Everything else is
+# refused: every loopback port (the trading API, tickr-auth, Caddy), instance metadata, any other
+# port, all of IPv6. The broker's addresses change, so they cannot be named here.
+# Run at every boot by tickr-keys-firewall.service. The worker's secrets are read only after it
+# succeeded, and without them the worker does not start.
+set -euo pipefail
+
+uid=$(sed -n 's/^TICKR_KEYS_UID=\([1-9][0-9]*\)$/\1/p' /srv/tickr/etc/keys.env)
+[ -n "$uid" ] || { echo "tickr-keys-firewall: keys.env lacks a uid number" >&2; exit 1; }
+chain=TICKR-KEYS-OUT
+apply() { # $1 = iptables or ip6tables; stdin: the chain's rules, replaced in one commit
+  { echo "*filter"; echo ":$chain - [0:0]"; cat; echo "-A $chain -j REJECT"; echo COMMIT; } \
+    | "$1-restore" --noflush
+  # A new jump goes first, then the older ones go, so the uid is never without one.
+  "$1" -I OUTPUT 1 -m owner --uid-owner "$uid" -j "$chain"
+  for n in $("$1" -S OUTPUT | sed 1d | grep -nxF -- "-A OUTPUT -m owner --uid-owner $uid -j $chain" \
+    | cut -d: -f1 | sed 1d | sort -rn); do
+    "$1" -D OUTPUT "$n"
+  done
+}
+apply iptables <<RULES
+-A $chain -d 169.254.169.254 -j REJECT
+-A $chain -p udp --dport 53 -j ACCEPT
+-A $chain -p tcp --dport 53 -j ACCEPT
+-A $chain -o lo -j REJECT
+-A $chain -p tcp --dport 443 -j ACCEPT
+RULES
+apply ip6tables </dev/null
+echo "tickr-keys-firewall: uid $uid limited to DNS and outside HTTPS"

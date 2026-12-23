@@ -19,7 +19,8 @@ locals {
     "tickr-heartbeat.service", "tickr-heartbeat.timer", "Caddyfile", "caddy-tickr.conf",
     "tickr-image-pull", "tickr-imds-block.service", "tickr-auth-secrets.service",
     "tickr-auth-setup", "tickr-auth-firewall", "tickr-auth-firewall.service", "tickr-auth-guard.service",
-  "tickr-auth-guard.timer", "tickr-keys-setup", "tickr-keys-secrets.service", "docker-tickr.conf"]
+  "tickr-auth-guard.timer", "tickr-keys-setup", "tickr-keys-firewall", "tickr-keys-firewall.service",
+  "tickr-keys-secrets.service", "docker-tickr.conf"]
 }
 
 data "aws_vpc" "default" {

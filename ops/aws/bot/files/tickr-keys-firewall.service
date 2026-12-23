@@ -1,0 +1,13 @@
+[Unit]
+Description=Tickr: the credentials worker may reach only DNS and HTTPS
+Before=docker.service
+After=network-pre.target tickr-imds-block.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/tickr-keys-firewall
+
+[Install]
+WantedBy=multi-user.target
