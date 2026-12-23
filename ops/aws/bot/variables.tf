@@ -214,3 +214,9 @@ variable "auth_disk_gb" {
   type        = number
   default     = 1
 }
+
+variable "enrollment_record_keep_days" {
+  description = "Days each tickr-auth enrollment record is locked against delete and overwrite (S3 Object Lock, compliance mode; enrollment.tf), read by the bucket's default retention. Longer than any restore window of either store (data-disk snapshots: snapshot_keep_days), so a restored store always meets its record. 365: about a year of evidence; the bucket cannot be destroyed while a locked record exists."
+  type        = number
+  default     = 365
+}
