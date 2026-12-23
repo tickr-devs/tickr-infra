@@ -137,7 +137,7 @@ variable "offsite_log_days" {
 }
 
 variable "service_uid" {
-  description = "uid and gid of the server's tickr account. Must equal TICKR_UID and TICKR_GID in tickr-bot .github/workflows/server-image.yml (checked by this repo's CI), which builds the image's user with them."
+  description = "uid and gid of the server's tickr account. Must equal TICKR_UID and TICKR_GID in tickr-bot .github/workflows/server-image.yml, which builds the image's user with them, and [broker_keys] reader_uid in tickr-bot config/bot.toml, the uid the credentials worker accepts on its socket (CI job server-uids checks both)."
   type        = number
   default     = 1500
 }
@@ -198,7 +198,7 @@ variable "auth_uid" {
 }
 
 variable "keys_uid" {
-  description = "uid and gid of the server's tickr-keys account, which runs the credentials worker (tickr-bot ops/keys/compose.yaml) from the bot's image. Must differ from service_uid and auth_uid, so no other service can read the broker keys' store or secrets. Read by user-data.sh (files/tickr-keys-setup)."
+  description = "uid and gid of the server's tickr-keys account, which runs the credentials worker (tickr-bot ops/keys/compose.yaml) from the bot's image. Must equal [broker_keys] worker_uid in tickr-bot config/bot.toml (CI job server-uids checks) and differ from service_uid and auth_uid, so no other service can read the broker keys' store or secrets. Read by user-data.sh (files/tickr-keys-setup)."
   type        = number
   default     = 1502
   validation {
