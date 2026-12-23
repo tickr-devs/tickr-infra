@@ -22,7 +22,7 @@ monthly cost at the same time.
 | `aws_secretsmanager_secret.bot_env` (`tickr-bot/env`) | The bot's credential variables, filled by the owner. A resource policy denies reading the value to every principal but the server role, account admins included (they can still write it, and change the policy on the record). This guards the API call only: anyone allowed to open an SSM session on the server gets a shell there and can read the value through the server role. CloudTrail records every session, so keep SSM session rights to the owner. |
 | `aws_secretsmanager_secret.bot_apns` (`tickr-bot/apns`) | The Apple push key variables (`TICKR_APNS_KEY_ID`, `TICKR_APNS_TEAM_ID`, `TICKR_APNS_KEY`), with the same read policy. A separate secret because `tickr-bot/env` cannot be read back to add names to it; this one is written whole on its own. `tickr-secrets` merges both and refuses a name present in both; while it has no value the server runs without push. |
 | `aws_secretsmanager_secret.bot_massive` (`tickr-bot/massive`) | The Massive key (`MASSIVE_API_KEY`), with the same read policy as `tickr-bot/env`, for the same reason as `tickr-bot/apns`: written whole on its own. `tickr-secrets` merges it; a name also in `tickr-bot/env` must hold the same value. About $0.40 a month. |
-| `aws_iam_role.bot` | SSM sessions, read of those three secrets and `tickr-auth/env` (below), one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
+| `aws_iam_role.bot` | SSM sessions, read of those three secrets, `tickr-auth/env` and `tickr-keys/env` (below), one CloudWatch namespace (`Tickr/Bot`). Denied all SSM parameters. |
 | Alarms `tickr-bot-system-check`, `tickr-bot-instance-check` | AWS hardware failure: the server is recovered onto new hardware and the owner is mailed. Operating system hung: mail only (a reboot is the owner's call while a position may be open). |
 | Alarm `tickr-bot-cpu-surplus-charged` | Any hour in which CPU above the t3 baseline was billed: the signal to resize on measured load. About 0.10 USD a month (one standard alarm). |
 | Metadata: hop limit 1 and `tickr-imds-block.service` | Only root's host units (secrets, heartbeat, image pull) reach the server role; the containers' accounts (host networking, uids `service_uid` and `auth_uid`) are refused the metadata address. |
@@ -432,6 +432,39 @@ The env file holds only `tickr-auth/env`'s names (`tickr-secrets auth` reads no 
 Switching a feature on is a reviewed change of `auth.toml` in tickr-bot and a new image, never an
 edit on the server. `docker compose -p tickr-auth stop` stops it; the bot, its API and position protection never
 depend on it.
+
+## Broker keys worker
+
+The process that takes in a broker key entered on tickr.bot and hands it to the bot (tickr-bot
+`docs/broker-keys.md`, `ops/keys/compose.yaml`). Not started by anything here, and the bot does not
+need it while its key is in `tickr-bot/env`.
+
+| Part | What it is |
+|---|---|
+| Account `tickr-keys` (`keys_uid`, never `service_uid` or `auth_uid`) | Runs the container, from the bot's own image. Not in the docker group, no home, no shell, refused the instance metadata by `tickr-imds-block` |
+| `aws_secretsmanager_secret.keys_env` (`tickr-keys/env`) | Its three secrets (`TICKR_KEYS_PRIVATE_KEY`, `TICKR_KEYS_DATA_KEY`, `TICKR_KEYS_DIGEST_KEY`), same read policy as `tickr-bot/env`. About 0.40 USD a month. Never holds a broker key |
+| `/srv/tickr-keys` | `store` (0700, sealed keys) and `state` (0755, read by the bot and its API), on the encrypted root disk. A rebuilt server has neither: the owner enters the key again |
+| `/run/tickr-keys` | In memory, made at every boot by `systemd-tmpfiles`: `socket` and `handover` (2750, the bot's group), `report` (the bot's), and `env` from `tickr-keys-secrets.service` |
+
+### Install on the running server (once, after the apply)
+
+With `IID` and `send()` from "Install on the running server" in the tickr-auth section. It touches
+no container and does not restart Docker; the drop-in takes effect at the next boot.
+```sh
+send tickr-secrets /usr/local/bin/tickr-secrets 755
+send tickr-imds-block.service /etc/systemd/system/tickr-imds-block.service 644
+send tickr-keys-secrets.service /etc/systemd/system/tickr-keys-secrets.service 644
+send tickr-keys-setup /usr/local/bin/tickr-keys-setup 755
+send docker-tickr.conf /etc/systemd/system/docker.service.d/tickr.conf 644
+ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+  --parameters "commands=[\"/usr/local/bin/tickr-keys-setup $(terraform output -raw keys_uid)\",\"sudo -u tickr-keys curl -s -m 3 http://169.254.169.254/ || echo metadata-blocked\",\"sudo -u tickr ls /srv/tickr-keys/store 2>/dev/null || echo store-closed\"]" \
+  --query Command.CommandId --output text)
+sleep 15; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
+```
+The output must show `tickr-keys-setup: done`, `metadata-blocked` and `store-closed`.
+
+Filling the secret and starting the worker belong to switching broker keys on, after that whole
+path has had its security review; the steps come with that change.
 
 ## Release image
 

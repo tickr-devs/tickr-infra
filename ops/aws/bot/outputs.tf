@@ -63,6 +63,11 @@ output "auth_uid" {
   value       = var.auth_uid
 }
 
+output "keys_uid" {
+  description = "uid of the credentials worker's account, for files/tickr-keys-setup."
+  value       = var.keys_uid
+}
+
 output "auth_port" {
   description = "tickr-auth's loopback port (variable auth_port), passed to tickr-auth-setup."
   value       = var.auth_port

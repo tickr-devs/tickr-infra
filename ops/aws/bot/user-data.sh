@@ -70,6 +70,8 @@ put /etc/systemd/system/tickr-auth-firewall.service tickr-auth-firewall.service 
 put /etc/systemd/system/tickr-auth-guard.service tickr-auth-guard.service 644
 put /etc/systemd/system/tickr-auth-guard.timer tickr-auth-guard.timer 644
 put /etc/systemd/system/tickr-auth-secrets.service tickr-auth-secrets.service 644
+put /usr/local/bin/tickr-keys-setup tickr-keys-setup 755
+put /etc/systemd/system/tickr-keys-secrets.service tickr-keys-secrets.service 644
 install -d /etc/systemd/system/docker.service.d
 put /etc/systemd/system/docker.service.d/tickr.conf docker-tickr.conf 644
 # The service account's uid, for tickr-imds-block.service (not a secret).
@@ -98,6 +100,10 @@ systemctl enable --now tickr-imds-block.service
 # A failure here must not stop the bot's own setup below: tickr-auth simply stays unprepared.
 /usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id} \
   || echo "tickr-auth-setup failed: tickr-auth stays off; rerun it through SSM (README)"
+# The credentials worker's account, folders and secret unit (files/tickr-keys-setup); a failure
+# leaves only the worker unprepared.
+/usr/local/bin/tickr-keys-setup ${keys_uid} \
+  || echo "tickr-keys-setup failed: broker keys cannot be entered on the site; rerun it through SSM (README)"
 # Docker started at install, before its drop-in and both fences existed. On a first boot no
 # container runs yet, so restart it under the drop-in; a rerun of this script on a running server
 # leaves the bot's containers alone (the drop-in takes effect at the next boot).

@@ -19,7 +19,7 @@ locals {
     "tickr-heartbeat.service", "tickr-heartbeat.timer", "Caddyfile", "caddy-tickr.conf",
     "tickr-image-pull", "tickr-imds-block.service", "tickr-auth-secrets.service",
     "tickr-auth-setup", "tickr-auth-firewall", "tickr-auth-firewall.service", "tickr-auth-guard.service",
-  "tickr-auth-guard.timer", "docker-tickr.conf"]
+  "tickr-auth-guard.timer", "tickr-keys-setup", "tickr-keys-secrets.service", "docker-tickr.conf"]
 }
 
 data "aws_vpc" "default" {
@@ -139,6 +139,21 @@ resource "aws_secretsmanager_secret_policy" "auth_env" {
   policy     = data.aws_iam_policy_document.bot_env.json
 }
 
+# The credentials worker's own secrets (its private key that opens a broker key sealed on the site,
+# the key its store is sealed with, the key of its account digests) as one JSON object
+# {"NAME": "value"}, written into /run/tickr-keys/env for the tickr-keys account only. Created empty
+# and filled by the owner (README, "Broker keys worker"); same read policy as tickr-bot/env. The
+# broker keys themselves are never here.
+resource "aws_secretsmanager_secret" "keys_env" {
+  name        = "tickr-keys/env"
+  description = "Broker keys worker's credential variables, JSON object of NAME to value; read only by the bot server role"
+}
+
+resource "aws_secretsmanager_secret_policy" "keys_env" {
+  secret_arn = aws_secretsmanager_secret.keys_env.arn
+  policy     = data.aws_iam_policy_document.bot_env.json
+}
+
 # --- Machine role ---------------------------------------------------------------------------
 
 data "aws_iam_policy_document" "ec2_assume" {
@@ -167,7 +182,8 @@ data "aws_iam_policy_document" "bot" {
     sid     = "ReadOwnSecret"
     actions = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.bot_env.arn, aws_secretsmanager_secret.bot_apns.arn,
-    aws_secretsmanager_secret.bot_massive.arn, aws_secretsmanager_secret.auth_env.arn]
+    aws_secretsmanager_secret.bot_massive.arn, aws_secretsmanager_secret.auth_env.arn,
+    aws_secretsmanager_secret.keys_env.arn]
   }
   # The managed SSM policy allows reading any parameter; the server needs none.
   statement {
@@ -334,6 +350,7 @@ resource "aws_instance" "bot" {
     image_repository  = aws_ecr_repository.bot.repository_url
     service_uid       = var.service_uid
     auth_uid          = var.auth_uid
+    keys_uid          = var.keys_uid
     auth_port         = var.auth_port
     auth_revoke_port  = var.auth_revoke_port
     auth_volume_id    = aws_ebs_volume.auth.id
