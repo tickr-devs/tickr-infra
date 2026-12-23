@@ -1,0 +1,79 @@
+#!/bin/bash
+# Prepares the host for the credentials worker, which takes in broker keys entered on the site
+# (tickr-bot ops/keys/compose.yaml, docs/broker-keys.md); run as root, safe to rerun.
+#   tickr-keys-setup <keys uid>
+# Run by the first-boot script, and once through SSM on a server that predates it (README,
+# "Broker keys worker"). Never starts the worker and never touches the bot, its containers or Docker.
+#   - account tickr-keys with its own uid and gid: not in the docker group, no home, no shell;
+#   - /srv/tickr/etc/keys.env: the uid (not a secret) for tickr-imds-block.service, and the
+#     metadata refusal for it now;
+#   - /srv/tickr-keys/store (0700, tickr-keys): the sealed keys; /srv/tickr-keys/state (0755,
+#     tickr-keys): the key states the bot and its API read. On the encrypted root disk, not on the
+#     bot's data disk: the bot's account owns that one and could replace a folder on it. A rebuilt
+#     server starts with no key and the owner enters it again;
+#   - in memory, made again at every boot by systemd-tmpfiles before any service:
+#     /run/tickr-keys/socket and /run/tickr-keys/handover (2750: setgid, owner tickr-keys, group =
+#     the bot account's group) and /run/tickr-keys/report (0755, the bot's account);
+#   - its network fence (tickr-keys-firewall.service) in place and checked, its guard
+#     (tickr-keys-guard.timer) started, and tickr-keys-secrets.service enabled, which needs the fence.
+set -euo pipefail
+
+if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[1-9][0-9]*$ ]]; then
+  echo "tickr-keys-setup: give the keys uid" >&2
+  exit 2
+fi
+uid=$1
+for other in tickr tickr-auth; do
+  if [ "$uid" = "$(id -u "$other" 2>/dev/null)" ]; then
+    echo "tickr-keys-setup: uid $uid is $other's" >&2
+    exit 2
+  fi
+done
+id tickr >/dev/null 2>&1 || { echo "tickr-keys-setup: the bot account tickr is missing" >&2; exit 1; }
+
+getent group tickr-keys >/dev/null || groupadd --gid "$uid" tickr-keys
+id tickr-keys >/dev/null 2>&1 || useradd --uid "$uid" --gid "$uid" --no-create-home \
+  --home-dir /nonexistent --shell /usr/sbin/nologin tickr-keys
+[ "$(id -u tickr-keys)" = "$uid" ] || { echo "tickr-keys-setup: account tickr-keys has another uid" >&2; exit 1; }
+[ "$(id -G tickr-keys)" = "$uid" ] || { echo "tickr-keys-setup: account tickr-keys is in another group" >&2; exit 1; }
+
+echo "TICKR_KEYS_UID=$uid" > /srv/tickr/etc/keys.env
+chmod 644 /srv/tickr/etc/keys.env
+# As tickr-imds-block.service does at every boot (that unit is not restarted here: Docker requires
+# it, so a restart would restart every container).
+iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner "$uid" -j REJECT 2>/dev/null \
+  || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner "$uid" -j REJECT
+
+# systemd-tmpfiles sets owner and mode of a folder that is already there too (Docker may have made
+# one as root's while no key was entered on the site), and refuses to follow a link.
+cat > /etc/tmpfiles.d/tickr-keys.conf <<'CONF'
+d /srv/tickr-keys 0755 root root -
+d /srv/tickr-keys/store 0700 tickr-keys tickr-keys -
+d /srv/tickr-keys/state 0755 tickr-keys tickr-keys -
+d /run/tickr-keys 0711 root root -
+d /run/tickr-keys/socket 2750 tickr-keys tickr -
+d /run/tickr-keys/handover 2750 tickr-keys tickr -
+d /run/tickr-keys/report 0755 tickr tickr -
+CONF
+systemd-tmpfiles --create /etc/tmpfiles.d/tickr-keys.conf
+want() { # MODE OWNER GROUP FOLDER
+  [ "$(stat -c '%a %U %G' "$4")" = "$1 $2 $3" ] || { echo "tickr-keys-setup: $4 is not $1 $2:$3" >&2; exit 1; }
+}
+want 700 tickr-keys tickr-keys /srv/tickr-keys/store
+want 755 tickr-keys tickr-keys /srv/tickr-keys/state
+want 2750 tickr-keys tickr /run/tickr-keys/socket
+want 2750 tickr-keys tickr /run/tickr-keys/handover
+want 755 tickr tickr /run/tickr-keys/report
+
+systemctl daemon-reload
+# Empty until the owner fills tickr-keys/env: a failure here is noted, never fatal.
+systemctl enable tickr-keys-firewall.service tickr-keys-secrets.service
+systemctl restart tickr-keys-firewall.service
+tickr-keys-firewall --check
+systemctl enable --now tickr-keys-guard.timer
+# This fence's jump must not have disturbed tickr-auth's, whose guard would stop its containers.
+if systemctl is-active --quiet tickr-auth-firewall.service; then
+  tickr-auth-firewall --check
+fi
+systemctl start tickr-keys-secrets.service || echo "tickr-keys-secrets: secret not filled yet"
+echo "tickr-keys-setup: done"

@@ -197,6 +197,16 @@ variable "auth_uid" {
   }
 }
 
+variable "keys_uid" {
+  description = "uid and gid of the server's tickr-keys account, which runs the credentials worker (tickr-bot ops/keys/compose.yaml) from the bot's image. Must differ from service_uid and auth_uid, so no other service can read the broker keys' store or secrets. Read by user-data.sh (files/tickr-keys-setup)."
+  type        = number
+  default     = 1502
+  validation {
+    condition     = !contains([var.service_uid, var.auth_uid], var.keys_uid)
+    error_message = "keys_uid must differ from service_uid and auth_uid."
+  }
+}
+
 variable "auth_port" {
   description = "Loopback TCP port tickr-auth listens on. Must equal tickr-bot config/auth.toml [server] listen_port (checked by this repo's CI). Read by Caddy (the /auth/v1 route) and files/tickr-auth-firewall."
   type        = number

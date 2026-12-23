@@ -1,0 +1,16 @@
+# Limits what the credentials worker's account may reach (files/tickr-keys-firewall). After
+# tickr-auth's unit, so the two never edit OUTPUT at once and that chain's jump stays first.
+[Unit]
+Description=Tickr: the credentials worker may reach only DNS and HTTPS
+Before=docker.service
+After=network-pre.target tickr-imds-block.service tickr-auth-firewall.service
+Wants=network-pre.target
+OnFailure=tickr-keys-guard.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/tickr-keys-firewall
+
+[Install]
+WantedBy=multi-user.target

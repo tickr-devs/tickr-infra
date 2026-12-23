@@ -1,0 +1,11 @@
+# Checks the credentials worker's firewall rules once a minute (tickr-keys-guard.service).
+[Unit]
+Description=Tickr: check the credentials worker's firewall rules every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
