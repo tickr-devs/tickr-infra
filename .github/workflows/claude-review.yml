@@ -35,9 +35,9 @@ name: claude-review
 #   into review/head as data only, without credentials, and nothing from it is ever executed. Pull
 #   requests from forks are skipped.
 # - Claude sees only trusted input: the description and diff of a branch in this repository, and
-#   earlier comments whose author has write access (OWNER, MEMBER or COLLABORATOR) or is this
-#   workflow's bot. Anyone on GitHub can comment on a public pull request; those comments are
-#   never passed in.
+#   earlier comments whose author can push to the repository or is this workflow's bot
+#   (.github/scripts/claude_review_comments.py). Anyone on GitHub can comment on a public pull
+#   request; those comments are never passed in.
 # - Claude runs in .github/scripts/claude_review.py with reads limited to review/ (a PreToolUse
 #   hook denies every other path and tool), no shell, no network tools and no GitHub token in its
 #   environment. Every symlink in the head is removed first, so no search can walk out of
@@ -217,18 +217,18 @@ jobs:
           # Every changed path, with the old name of a renamed file, for the model choice.
           gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$REVIEW_DIR/files.txt"
-          trusted='select(.author_association == "OWNER" or .author_association == "MEMBER"
-            or .author_association == "COLLABORATOR" or .user.login == "github-actions[bot]")'
+          # Earlier comments, of trusted authors only; the unfiltered ones never reach a file.
           {
             gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews?per_page=100" \
-              --jq ".[] | $trusted | {author: .user.login, at: .submitted_at, state, body}"
+              --jq '.[] | {author: .user.login, at: .submitted_at, state, body}'
             gh api --paginate "repos/$GH_REPO/issues/$PR/comments?per_page=100" \
-              --jq ".[] | $trusted | {author: .user.login, at: .created_at, body}"
+              --jq '.[] | {author: .user.login, at: .created_at, body}'
             gh api --paginate "repos/$GH_REPO/pulls/$PR/comments?per_page=100" \
-              --jq ".[] | $trusted
+              --jq '.[]
               | {id, in_reply_to: .in_reply_to_id, author: .user.login, at: .created_at, path,
-                line: (.line // .original_line), body}"
-          } | jq -s 'sort_by(.at)' > "$REVIEW_DIR/comments.json"
+                line: (.line // .original_line), body}'
+          } | python3 "$GITHUB_WORKSPACE/reviewer/.github/scripts/claude_review_comments.py" \
+            > "$REVIEW_DIR/comments.json"
           # This workflow's own unresolved threads, by the id of their first comment: a problem
           # raised in one is not raised again (see .github/scripts/claude_review_threads.py).
           gh api graphql --paginate -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F pr="$PR" \
