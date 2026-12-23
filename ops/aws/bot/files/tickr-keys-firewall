@@ -1,31 +1,101 @@
 #!/bin/bash
-# What the tickr-keys account (the credentials worker's uid, host networking) may send: DNS, and
-# HTTPS to other machines, which it needs to check a key with the broker. Everything else is
-# refused: every loopback port (the trading API, tickr-auth, Caddy), instance metadata, any other
-# port, all of IPv6. The broker's addresses change, so they cannot be named here.
-# Run at every boot by tickr-keys-firewall.service. The worker's secrets are read only after it
-# succeeded, and without them the worker does not start.
+# What the tickr-keys account (the credentials worker's uid, host networking) may send, as one
+# iptables chain applied atomically (iptables-restore), for IPv4 and IPv6:
+#   - DNS to the host's own resolver (systemd-resolved, 127.0.0.53): its one loopback address,
+#   - HTTPS to other machines, which it needs to check a key with the broker. The broker's
+#     addresses change, so they cannot be named here,
+#   - nothing else: no other loopback port (the trading API, tickr-auth, Caddy), no instance
+#     metadata, no other port of any machine, no IPv6.
+# Applied at every boot by tickr-keys-firewall.service, after tickr-auth-firewall.service: that
+# chain's jump accepts no jump before it, so this one goes right after it. The worker's secrets are
+# read only after this succeeded, and without them the worker does not start.
+#   tickr-keys-firewall           apply the rules
+#   tickr-keys-firewall --check   change nothing; exit 1 unless the rules are in place exactly
+#   tickr-keys-firewall --guard   the check, and on failure stop the worker's containers (every
+#                                 minute by tickr-keys-guard.timer, and by the firewall unit's
+#                                 OnFailure=), so rules lost while it runs stop it
 set -euo pipefail
 
-uid=$(sed -n 's/^TICKR_KEYS_UID=\([1-9][0-9]*\)$/\1/p' /srv/tickr/etc/keys.env)
-[ -n "$uid" ] || { echo "tickr-keys-firewall: keys.env lacks a uid number" >&2; exit 1; }
+mode=apply
+case "${1:-}" in
+  "") ;;
+  --check) mode=check ;;
+  --guard) mode=guard ;;
+  *) echo "tickr-keys-firewall: give no argument, --check or --guard" >&2; exit 2 ;;
+esac
+
+guard_stop() {
+  if docker ps -q --filter label=com.docker.compose.project=tickr-keys | xargs -r docker stop; then
+    echo "tickr-keys-firewall: rules not in place, the worker is stopped" >&2
+  else
+    echo "tickr-keys-firewall: rules not in place, and stopping the worker failed" >&2
+  fi
+  exit 1
+}
+fail() { # $1 = why; in guard mode the containers are stopped too
+  echo "tickr-keys-firewall: $1" >&2
+  [ "$mode" = guard ] && guard_stop
+  exit 1
+}
+
+env=/srv/tickr/etc/keys.env
+[ -r "$env" ] || fail "$env is missing"
+# No leading zero, so uid 0 (root) and spellings of it are refused.
+uid=$(sed -n 's/^TICKR_KEYS_UID=\([1-9][0-9]*\)$/\1/p' "$env")
+[ -n "$uid" ] || fail "$env lacks a uid number"
+
 chain=TICKR-KEYS-OUT
-apply() { # $1 = iptables or ip6tables; stdin: the chain's rules, replaced in one commit
-  { echo "*filter"; echo ":$chain - [0:0]"; cat; echo "-A $chain -j REJECT"; echo COMMIT; } \
-    | "$1-restore" --noflush
-  # A new jump goes first, then the older ones go, so the uid is never without one.
-  "$1" -I OUTPUT 1 -m owner --uid-owner "$uid" -j "$chain"
-  for n in $("$1" -S OUTPUT | sed 1d | grep -nxF -- "-A OUTPUT -m owner --uid-owner $uid -j $chain" \
-    | cut -d: -f1 | sed 1d | sort -rn); do
-    "$1" -D OUTPUT "$n"
+jump="-A OUTPUT -m owner --uid-owner $uid -j $chain"
+v4() { # the IPv4 chain's rules before its last REJECT, in iptables -S form
+  local refuse="REJECT --reject-with icmp-port-unreachable"
+  echo "-A $chain -d 169.254.169.254/32 -j $refuse"
+  echo "-A $chain -d 127.0.0.53/32 -o lo -p udp -m udp --dport 53 -j ACCEPT"
+  echo "-A $chain -d 127.0.0.53/32 -o lo -p tcp -m tcp --dport 53 -j ACCEPT"
+  echo "-A $chain -o lo -j $refuse"
+  echo "-A $chain -p tcp -m tcp --dport 443 -j ACCEPT"
+}
+rules() { # $1 = iptables or ip6tables: the whole chain
+  if [ "$1" = iptables ]; then
+    v4
+    echo "-A $chain -j REJECT --reject-with icmp-port-unreachable"
+  else
+    echo "-A $chain -j REJECT --reject-with icmp6-port-unreachable"
+  fi
+}
+output() { "$1" -S OUTPUT | sed 1d; } # OUTPUT's rules without the policy line
+jump_lines() { output "$1" | grep -nxF -- "$jump" | cut -d: -f1 || true; }
+# Exactly one jump, and before it only rules that refuse or tickr-auth's jump, which matches that
+# account alone: none can accept this uid's traffic first.
+jump_placed() {
+  local lines
+  lines=$(jump_lines "$1")
+  [ "$(grep -c . <<<"$lines")" -eq 1 ] || return 1
+  [ -z "$(output "$1" | head -n $((lines - 1)) | grep -vE -- '-j (REJECT|DROP)( |$)' \
+    | grep -vE -- "^-A OUTPUT -m owner --uid-owner [0-9]+ -j TICKR-AUTH-OUT$" || true)" ]
+}
+apply() { # $1 = iptables or ip6tables
+  # Declaring the chain empties it; the new rules replace the old ones in one commit.
+  { echo "*filter"; echo ":$chain - [0:0]"; rules "$1"; echo COMMIT; } | "$1-restore" --noflush
+  jump_placed "$1" && return
+  # A new jump goes in before the old ones go (highest number first), so the uid always has one.
+  local old at n
+  at=$(output "$1" | grep -nE -- '-j TICKR-AUTH-OUT$' | tail -n 1 | cut -d: -f1 || true)
+  at=$((${at:-0} + 1))
+  old=$(jump_lines "$1")
+  "$1" -I OUTPUT "$at" -m owner --uid-owner "$uid" -j "$chain"
+  for n in $(sort -rn <<<"$old"); do
+    "$1" -D OUTPUT $((n >= at ? n + 1 : n))
   done
 }
-apply iptables <<RULES
--A $chain -d 169.254.169.254 -j REJECT
--A $chain -p udp --dport 53 -j ACCEPT
--A $chain -p tcp --dport 53 -j ACCEPT
--A $chain -o lo -j REJECT
--A $chain -p tcp --dport 443 -j ACCEPT
-RULES
-apply ip6tables </dev/null
-echo "tickr-keys-firewall: uid $uid limited to DNS and outside HTTPS"
+in_place() { # $1 = iptables or ip6tables
+  [ "$("$1" -S "$chain" 2>/dev/null)" = "$(echo "-N $chain"; rules "$1")" ] && jump_placed "$1"
+}
+
+if [ "$mode" = apply ]; then
+  apply iptables
+  apply ip6tables
+fi
+for tool in iptables ip6tables; do
+  in_place "$tool" || fail "$tool rules for uid $uid are not in place"
+done
+[ "$mode" = guard ] || echo "tickr-keys-firewall: rules for uid $uid in place"

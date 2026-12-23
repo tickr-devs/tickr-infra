@@ -14,8 +14,8 @@
 #   - in memory, made again at every boot by systemd-tmpfiles before any service:
 #     /run/tickr-keys/socket and /run/tickr-keys/handover (2750: setgid, owner tickr-keys, group =
 #     the bot account's group) and /run/tickr-keys/report (0755, the bot's account);
-#   - its network fence (tickr-keys-firewall.service) in place, and tickr-keys-secrets.service
-#     enabled, which needs that fence.
+#   - its network fence (tickr-keys-firewall.service) in place and checked, its guard
+#     (tickr-keys-guard.timer) started, and tickr-keys-secrets.service enabled, which needs the fence.
 set -euo pipefail
 
 if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[1-9][0-9]*$ ]]; then
@@ -69,5 +69,11 @@ systemctl daemon-reload
 # Empty until the owner fills tickr-keys/env: a failure here is noted, never fatal.
 systemctl enable tickr-keys-firewall.service tickr-keys-secrets.service
 systemctl restart tickr-keys-firewall.service
+tickr-keys-firewall --check
+systemctl enable --now tickr-keys-guard.timer
+# This fence's jump must not have disturbed tickr-auth's, whose guard would stop its containers.
+if systemctl is-active --quiet tickr-auth-firewall.service; then
+  tickr-auth-firewall --check
+fi
 systemctl start tickr-keys-secrets.service || echo "tickr-keys-secrets: secret not filled yet"
 echo "tickr-keys-setup: done"

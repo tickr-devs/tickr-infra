@@ -73,6 +73,8 @@ put /etc/systemd/system/tickr-auth-secrets.service tickr-auth-secrets.service 64
 put /usr/local/bin/tickr-keys-setup tickr-keys-setup 755
 put /usr/local/bin/tickr-keys-firewall tickr-keys-firewall 755
 put /etc/systemd/system/tickr-keys-firewall.service tickr-keys-firewall.service 644
+put /etc/systemd/system/tickr-keys-guard.service tickr-keys-guard.service 644
+put /etc/systemd/system/tickr-keys-guard.timer tickr-keys-guard.timer 644
 put /etc/systemd/system/tickr-keys-secrets.service tickr-keys-secrets.service 644
 install -d /etc/systemd/system/docker.service.d
 put /etc/systemd/system/docker.service.d/tickr.conf docker-tickr.conf 644

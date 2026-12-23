@@ -443,7 +443,8 @@ need it while its key is in `tickr-bot/env`.
 | Part | What it is |
 |---|---|
 | Account `tickr-keys` (`keys_uid`, never `service_uid` or `auth_uid`) | Runs the container, from the bot's own image. Not in the docker group, no home, no shell, refused the instance metadata by `tickr-imds-block` |
-| `tickr-keys-firewall` (+ `.service`) | The container uses host networking, so this chain for its uid is its fence: DNS and HTTPS to other machines, nothing else (no loopback port, no metadata, no IPv6). It does not limit which HTTPS host: the broker's addresses change. Applied at boot before `tickr-keys-secrets.service`, which requires it: without the fence there is no env file and the worker does not start |
+| `tickr-keys-firewall` (+ `.service`) | The container uses host networking, so this chain for its uid is its fence: DNS to the host's own resolver (`127.0.0.53`, its one loopback address) and HTTPS to other machines, nothing else (no other loopback port, no metadata, no IPv6). It does not limit which HTTPS host: the broker's addresses change. Applied at boot after `tickr-auth-firewall`, whose jump must stay first in OUTPUT, and before `tickr-keys-secrets.service`, which requires it: a fence that fails at boot leaves no env file and the worker does not start |
+| `tickr-keys-guard.timer` | Every minute `tickr-keys-firewall --guard` compares the rules with what they must be and stops the worker's containers if they differ, so rules lost while it runs stop it within a minute. No alarm of its own: the bot trades on without the worker, and rules lost by a flush stop tickr-auth too, whose alarm mails the owner |
 | `aws_secretsmanager_secret.keys_env` (`tickr-keys/env`) | Its three secrets (`TICKR_KEYS_PRIVATE_KEY`, `TICKR_KEYS_DATA_KEY`, `TICKR_KEYS_DIGEST_KEY`), same read policy as `tickr-bot/env`. About 0.40 USD a month. Never holds a broker key |
 | `/srv/tickr-keys` | `store` (0700, sealed keys) and `state` (0755, read by the bot and its API), on the encrypted root disk. A rebuilt server has neither: the owner enters the key again |
 | `/run/tickr-keys` | In memory, made at every boot by `systemd-tmpfiles`: `socket` and `handover` (2750, the bot's group), `report` (the bot's), and `env` from `tickr-keys-secrets.service` |
@@ -457,15 +458,19 @@ send tickr-secrets /usr/local/bin/tickr-secrets 755
 send tickr-imds-block.service /etc/systemd/system/tickr-imds-block.service 644
 send tickr-keys-firewall /usr/local/bin/tickr-keys-firewall 755
 send tickr-keys-firewall.service /etc/systemd/system/tickr-keys-firewall.service 644
+send tickr-keys-guard.service /etc/systemd/system/tickr-keys-guard.service 644
+send tickr-keys-guard.timer /etc/systemd/system/tickr-keys-guard.timer 644
 send tickr-keys-secrets.service /etc/systemd/system/tickr-keys-secrets.service 644
 send tickr-keys-setup /usr/local/bin/tickr-keys-setup 755
 send docker-tickr.conf /etc/systemd/system/docker.service.d/tickr.conf 644
 ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
-  --parameters "commands=[\"/usr/local/bin/tickr-keys-setup $(terraform output -raw keys_uid)\",\"sudo -u tickr-keys curl -s -m 3 http://169.254.169.254/ || echo metadata-blocked\",\"sudo -u tickr-keys curl -s -m 3 http://127.0.0.1/ || echo loopback-blocked\",\"sudo -u tickr-keys curl -s -m 10 -o /dev/null https://aws.amazon.com && echo https-open\",\"sudo -u tickr ls /srv/tickr-keys/store 2>/dev/null || echo store-closed\"]" \
+  --parameters "commands=[\"/usr/local/bin/tickr-keys-setup $(terraform output -raw keys_uid)\",\"sudo -u tickr-keys curl -s -m 3 http://169.254.169.254/ || echo metadata-blocked\",\"timeout 3 bash -c '</dev/tcp/127.0.0.1/443' && echo caddy-listens\",\"sudo -u tickr-keys timeout 3 bash -c '</dev/tcp/127.0.0.1/443' 2>/dev/null && echo loopback-OPEN || echo loopback-blocked\",\"sudo -u tickr-keys curl -s -m 10 -o /dev/null https://aws.amazon.com && echo https-open\",\"sudo -u tickr ls /srv/tickr-keys/store 2>/dev/null || echo store-closed\"]" \
   --query Command.CommandId --output text)
 sleep 15; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
 ```
-The output must show `tickr-keys-setup: done`, `metadata-blocked`, `loopback-blocked`,
+The output must show `rules for uid … in place` for tickr-keys (and for tickr-auth, whose fence is
+checked again after this one went in), `tickr-keys-setup: done`, `metadata-blocked`,
+`caddy-listens` with `loopback-blocked` (root reaches Caddy's port, the account does not),
 `https-open` and `store-closed`.
 
 Filling the secret and starting the worker belong to switching broker keys on, after that whole

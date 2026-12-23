@@ -19,8 +19,9 @@ locals {
     "tickr-heartbeat.service", "tickr-heartbeat.timer", "Caddyfile", "caddy-tickr.conf",
     "tickr-image-pull", "tickr-imds-block.service", "tickr-auth-secrets.service",
     "tickr-auth-setup", "tickr-auth-firewall", "tickr-auth-firewall.service", "tickr-auth-guard.service",
-  "tickr-auth-guard.timer", "tickr-keys-setup", "tickr-keys-firewall", "tickr-keys-firewall.service",
-  "tickr-keys-secrets.service", "docker-tickr.conf"]
+    "tickr-auth-guard.timer", "tickr-keys-setup", "tickr-keys-firewall", "tickr-keys-firewall.service",
+    "tickr-keys-guard.service", "tickr-keys-guard.timer", "tickr-keys-secrets.service",
+  "docker-tickr.conf"]
 }
 
 data "aws_vpc" "default" {
@@ -364,9 +365,11 @@ resource "aws_instance" "bot" {
     offsite_max_bytes = var.offsite_max_bytes
     # Runtime files (files/) as one bundle, each after a line "#==> NAME", gzipped and passed as
     # base64 so the template never interprets their text. One gzip over all of them compresses
-    # far better than one per file, which keeps the whole under EC2's limit (user-data.sh
-    # unpacks it; ops/aws/checks/user_data_size.py renders it the same way).
-    files = base64gzip(join("", [for name in local.runtime_files : "#==> ${name}\n${file("${path.module}/files/${name}")}"]))
+    # far better than one per file, and lines that are only a comment ("# ..." or a bare "#", never
+    # "#!") are left out: both keep the whole under EC2's limit (user-data.sh unpacks it;
+    # ops/aws/checks/user_data_size.py renders it the same way).
+    files = base64gzip(join("", [for name in local.runtime_files :
+    "#==> ${name}\n${replace(file("${path.module}/files/${name}"), "/(?m)^[ \\t]*#( .*)?\\n/", "")}"]))
   }))
 
   tags = {
