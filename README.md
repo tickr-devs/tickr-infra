@@ -31,3 +31,7 @@ The footer of each review says which one paid. A review never falls back to the 
 the chosen one has run out, the review fails and the pull request stays out of the merge queue.
 Change the value, then add the label `claude-review` to the pull request to run its review again.
 The subscription token is valid for one year; run the script again with a new one before that.
+
+## License
+
+All rights reserved; see [LICENSE](LICENSE).
