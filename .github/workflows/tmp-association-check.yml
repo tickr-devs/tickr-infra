@@ -1,0 +1,23 @@
+name: tmp-association-check
+on:
+  push:
+    branches: [claude/project-thread-29ze3c]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh api repos/tickr-devs/tickr-infra/pulls/46/comments --jq '.[] | "SEEN \(.user.login) \(.author_association)"' | sort | uniq -c
+          gh api repos/tickr-devs/tickr-infra/pulls/46 --jq '"SEEN pr \(.author_association)"'
+          for user in valentyn-dymaretskyi octocat 'github-actions[bot]' 'tickr-merge[bot]' no-such-user-zz-9; do
+            answer=$(gh api "repos/tickr-devs/tickr-infra/collaborators/$user/permission" --jq '"\(.permission) \(.role_name)"' 2>&1) || true
+            echo "SEEN permission $user: $answer"
+          done
