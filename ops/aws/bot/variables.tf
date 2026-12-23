@@ -198,7 +198,7 @@ variable "auth_uid" {
 }
 
 variable "keys_uid" {
-  description = "uid and gid of the server's tickr-keys account, which runs the credentials worker (tickr-bot ops/keys/compose.yaml) from the bot's image. Must differ from service_uid and auth_uid, so no other service can read the broker keys' store or secrets. Read by user-data.sh (files/tickr-keys-setup)."
+  description = "uid and gid of the server's tickr-keys account, which runs the credentials worker (tickr-bot ops/keys/compose.yaml) from the bot's image. Must equal [broker_keys] worker_uid in tickr-bot config/bot.toml (CI job server-uids checks) and differ from service_uid and auth_uid, so no other service can read the broker keys' store or secrets. Read by user-data.sh (files/tickr-keys-setup)."
   type        = number
   default     = 1502
   validation {
