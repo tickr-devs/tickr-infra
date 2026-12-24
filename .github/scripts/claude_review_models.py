@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 
@@ -52,9 +53,11 @@ def pick(families: Iterable[str], list_ids: Callable[[], list[str]]) -> tuple[di
     try:
         ids = list_ids()
     except Exception as error:  # noqa: BLE001 - any failure is reported and leaves the CLI's choice
-        # An HTTP error's text is its status; none of these messages holds a credential.
+        # The note is posted on the pull request, so it never carries the error's text: that can
+        # repeat a request header, and with it the credential.
+        status = f" {error.code}" if isinstance(error, urllib.error.HTTPError) else ""
         return {family: family for family in families}, (
-            f"the model list could not be read ({type(error).__name__}: {error})"
+            f"the model list could not be read ({type(error).__name__}{status})"
         )
     chosen = {family: newest(family, ids) for family in families}
     missing = [family for family, model in chosen.items() if model is None]

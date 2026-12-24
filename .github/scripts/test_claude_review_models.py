@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import threading
 import unittest
-import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from claude_review_models import exchange, list_models, newest, pick
@@ -64,7 +63,7 @@ class PickTest(unittest.TestCase):
 
         models, note = pick(["fable", "opus"], fail)
         self.assertEqual(models, {"fable": "fable", "opus": "opus"})
-        self.assertEqual(note, "the model list could not be read (OSError: no route)")
+        self.assertEqual(note, "the model list could not be read (OSError)")
 
     def test_a_missing_family_leaves_only_its_version_to_the_cli(self) -> None:
         models, note = pick(["fable", "opus"], lambda: ["claude-opus-5-5"])
@@ -127,11 +126,15 @@ class RequestTest(unittest.TestCase):
     def test_list_models_returns_the_ids(self) -> None:
         self.assertEqual(list_models("short-lived", self.url), ["claude-opus-5-5"])
 
-    def test_a_refused_token_fails_without_naming_it(self) -> None:
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            list_models("secret-value", self.url)
-        self.assertNotIn("secret-value", str(caught.exception))
-        caught.exception.close()
+    def test_a_refused_token_is_reported_by_its_status(self) -> None:
+        _, note = pick(["opus"], lambda: list_models("secret-value", self.url))
+        self.assertEqual(note, "the model list could not be read (HTTPError 401)")
+
+    def test_a_token_that_cannot_be_a_header_is_not_repeated(self) -> None:
+        with self.assertRaisesRegex(ValueError, "secret-value"):
+            list_models("secret-value\n", self.url)
+        _, note = pick(["opus"], lambda: list_models("secret-value\n", self.url))
+        self.assertEqual(note, "the model list could not be read (ValueError)")
 
     def test_a_partial_list_is_refused(self) -> None:
         self.server.has_more = True

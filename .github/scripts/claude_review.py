@@ -81,6 +81,9 @@ DEFAULT_MODEL = "opus"
 # The model family that decides, for a pull request outside the critical paths, which of the two
 # reviews.
 TRIAGE_MODEL = "opus"
+# How much every model thinks: the CLI's own default for the versions it knows. Without it the CLI
+# runs a version newer than itself at "high", which costs more per review.
+EFFORT = "medium"
 # Hang protection, not a work deadline: the longest whole review job measured so far (about 50
 # jobs in the four repositories, triage, review and setup together) took under 3 minutes, so these
 # limits only end a run that has stopped making progress.
@@ -281,6 +284,7 @@ async def ask(model: str, prompt: str, schema: dict[str, Any], seconds: int) -> 
     stuck run."""
     options = ClaudeAgentOptions(
         model=model,
+        effort=EFFORT,
         tools=["Read", "Grep", "Glob"],
         allowed_tools=[COMMENT_TOOL, REPLY_TOOL],
         can_use_tool=allow_tool,
