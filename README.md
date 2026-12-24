@@ -32,6 +32,13 @@ the chosen one has run out, the review fails and the pull request stays out of t
 Change the value, then add the label `claude-review` to the pull request to run its review again.
 The subscription token is valid for one year; run the script again with a new one before that.
 
+## Which models review
+
+`.github/scripts/claude_review.py` names a model family for critical changes and one for the rest,
+never a version. Each review asks the Claude API for the models it can use and takes the newest
+version of the family; the review's footer names it. When that list cannot be read, the footer says
+why, and the version is the newest one the pinned Claude Agent SDK knows.
+
 ## License
 
 All rights reserved; see [LICENSE](LICENSE).
