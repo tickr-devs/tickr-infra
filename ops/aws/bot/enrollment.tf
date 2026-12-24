@@ -6,9 +6,11 @@
 # snapshots, so restoring either store cannot make a used grant look unused.
 #
 # Object Lock in compliance mode: no principal, account admins included, can delete or overwrite a
-# record version until its retention ends (enrollment_record_keep_days). The bucket policy also
-# refuses any write without If-None-Match (a record never replaces another), every delete (no
-# delete marker can hide a record), plain HTTP, and every access by the bot server's role.
+# record version until its retention ends (enrollment_record_keep_days). The bucket's retention is
+# only a default, so the policy refuses a write or retention change that asks for governance mode
+# or for fewer days than that. It also refuses any write without If-None-Match (a record never
+# replaces another), every delete (no delete marker can hide a record), plain HTTP, and every
+# access by the bot server's role (matched by ARN, so a recreated role stays refused).
 #
 # Monthly cost: a few records of under 1 KB and a handful of requests, below one cent.
 # Irreversible part: once a record exists the bucket cannot be emptied or destroyed until that
@@ -85,6 +87,39 @@ data "aws_iam_policy_document" "enrollment" {
     }
   }
   statement {
+    # StringEquals is false when the header is absent, so a write that sends no mode takes the
+    # compliance default; a NotEquals or IfExists form would refuse every normal write.
+    sid       = "NoGovernanceMode"
+    effect    = "Deny"
+    actions   = ["s3:PutObject", "s3:PutObjectRetention"]
+    resources = ["${aws_s3_bucket.enrollment.arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "s3:object-lock-mode"
+      values   = ["GOVERNANCE"]
+    }
+  }
+  statement {
+    # NumericLessThan is false when the key is absent (no retention sent: the default applies).
+    sid       = "NoShortRetention"
+    effect    = "Deny"
+    actions   = ["s3:PutObject", "s3:PutObjectRetention"]
+    resources = ["${aws_s3_bucket.enrollment.arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "NumericLessThan"
+      variable = "s3:object-lock-remaining-retention-days"
+      values   = [tostring(var.enrollment_record_keep_days)]
+    }
+  }
+  statement {
     sid       = "NoDeletes"
     effect    = "Deny"
     actions   = ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutLifecycleConfiguration"]
@@ -100,8 +135,13 @@ data "aws_iam_policy_document" "enrollment" {
     actions   = ["s3:*"]
     resources = [aws_s3_bucket.enrollment.arn, "${aws_s3_bucket.enrollment.arn}/*"]
     principals {
-      type        = "AWS"
-      identifiers = [aws_iam_role.bot.arn]
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:PrincipalArn"
+      values   = [aws_iam_role.bot.arn]
     }
   }
   statement {
