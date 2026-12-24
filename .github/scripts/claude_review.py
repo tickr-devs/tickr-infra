@@ -26,6 +26,9 @@ the accepted risk. The critical-paths file narrows it: it lists the folders and 
 mistake costs most, as a floor that always gets CRITICAL_MODEL, not as a complete inventory of
 critical code.
 
+The constants name model families, not versions: claude_review_models finds the newest released
+version of each at the start of the review.
+
 The result, written to REVIEW_DIR/result.json, is the verdict ("approve" or "changes"),
 a summary, the line comments, the replies in the reviewer's own open threads (see
 claude_review_threads), the ids of earlier comments the head fixes ("resolved"), the model
@@ -50,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from claude_agent_sdk import (
+    AssistantMessage,
     ClaudeAgentOptions,
     HookContext,
     HookMatcher,
@@ -61,20 +65,22 @@ from claude_agent_sdk import (
     query,
     tool,
 )
-from claude_review_billing import API, select_billing
+from claude_review_billing import API, TOKEN, select_billing
 from claude_review_delta import delta_note
+from claude_review_models import exchange, list_models, pick
 from claude_review_paths import pre_tool_use, refusal
 from claude_review_route import choose, load_patterns
 from claude_review_threads import THREAD_RULE, open_thread_ids, reply_refusal
 from claude_review_usage import total_tokens, triage_usages
 
-# The model that reviews a pull request touching trading, the broker keys, sign-in, the bot's
-# startup and recovery, or the review gate itself (TRIAGE_TASK).
-CRITICAL_MODEL = "claude-fable-5-2"
-# The model that reviews every other pull request.
-DEFAULT_MODEL = "claude-opus-5-5"
-# The model that decides, for a pull request outside the critical paths, which of the two reviews.
-TRIAGE_MODEL = "claude-opus-5-5"
+# The model family that reviews a pull request touching trading, the broker keys, sign-in, the
+# bot's startup and recovery, or the review gate itself (TRIAGE_TASK).
+CRITICAL_MODEL = "fable"
+# The model family that reviews every other pull request.
+DEFAULT_MODEL = "opus"
+# The model family that decides, for a pull request outside the critical paths, which of the two
+# reviews.
+TRIAGE_MODEL = "opus"
 # Hang protection, not a work deadline: the longest whole review job measured so far (about 50
 # jobs in the four repositories, triage, review and setup together) took under 3 minutes, so these
 # limits only end a run that has stopped making progress.
@@ -145,6 +151,8 @@ comments: list[dict[str, object]] = []
 replies: list[dict[str, object]] = []
 # Every ResultMessage seen, so that the cost of a run that failed afterwards is still known.
 last_result: list[ResultMessage] = []
+# The id of the model that answered last. It names the version when the CLI chose it.
+answered_by: list[str] = []
 
 
 @tool(
@@ -290,6 +298,9 @@ async def ask(model: str, prompt: str, schema: dict[str, Any], seconds: int) -> 
     try:
         async with asyncio.timeout(seconds):
             async for message in query(prompt=prompt, options=options):
+                # The CLI's own messages, such as an API error, carry a placeholder, not a model.
+                if isinstance(message, AssistantMessage) and message.model.startswith("claude-"):
+                    answered_by[:] = [message.model]
                 if isinstance(message, ResultMessage):
                     result = message
                     last_result.append(message)
@@ -303,7 +314,22 @@ async def ask(model: str, prompt: str, schema: dict[str, Any], seconds: int) -> 
     return result
 
 
-async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]:
+def pick_models(request_url: str, request_token: str) -> tuple[dict[str, str], str]:
+    """The newest model of each family, by the credential that pays for this review, and why the
+    CLI chooses the version instead, if it does (claude_review_models.pick)."""
+
+    def list_ids() -> list[str]:
+        token = os.environ.get(TOKEN)
+        if token is None:  # the API account pays: select_billing removed the subscription's token
+            token = exchange(fetch_oidc_token(request_url, request_token), os.environ)
+        return list_models(token)
+
+    return pick([CRITICAL_MODEL, DEFAULT_MODEL, TRIAGE_MODEL], list_ids)
+
+
+async def choose_model(
+    review_dir: Path, models: dict[str, str]
+) -> tuple[str, str, float, list[object]]:
     """The reviewing model, why it was chosen, the triage's cost in US dollars and the triage's
     usage entries (claude_review_usage.triage_usages). The decision is claude_review_route.choose's;
     this gathers its inputs and runs the triage when asked."""
@@ -316,7 +342,8 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]
         called.append(True)
         try:
             result = await ask(
-                TRIAGE_MODEL, context(review_dir) + TRIAGE_TASK, TRIAGE_SCHEMA, TRIAGE_SECONDS
+                models[TRIAGE_MODEL], context(review_dir) + TRIAGE_TASK, TRIAGE_SCHEMA,
+                TRIAGE_SECONDS,
             )
         finally:
             # The triage may not leave comments or replies; only the review's count.
@@ -327,7 +354,8 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]
     try:
         model, reason = await choose(
             os.environ["REVIEW_FORCE_CRITICAL"].strip(), changed, patterns, triage,
-            lambda line: print(line, file=sys.stderr), CRITICAL_MODEL, DEFAULT_MODEL,
+            lambda line: print(line, file=sys.stderr),
+            models[CRITICAL_MODEL], models[DEFAULT_MODEL],
         )
     except ValueError as error:
         raise SystemExit(str(error)) from error
@@ -341,8 +369,11 @@ async def choose_model(review_dir: Path) -> tuple[str, str, float, list[object]]
     return model, reason, known[-1], usages
 
 
-async def review(review_dir: Path, instructions: str) -> dict[str, object]:
-    model, route, triage_cost, triage_usage = await choose_model(review_dir)
+async def review(
+    review_dir: Path, instructions: str, models: dict[str, str], models_note: str
+) -> dict[str, object]:
+    model, route, triage_cost, triage_usage = await choose_model(review_dir, models)
+    answered_by.clear()
     result = await ask(
         model,
         context(review_dir) + delta_note(review_dir) + instructions + THREAD_RULE + ONE_PASS_RULE,
@@ -355,8 +386,8 @@ async def review(review_dir: Path, instructions: str) -> dict[str, object]:
         "comments": comments,
         "replies": replies,
         "resolved": result.structured_output["resolved"],
-        "model": model,
-        "route": route,
+        "model": answered_by[0] if answered_by else model,
+        "route": f"{route}; {models_note}" if models_note else route,
         "cost_usd": (result.total_cost_usd or 0.0) + triage_cost,
         "turns": result.num_turns,
         # The triage's and the review's tokens, or None when either is not known.
@@ -375,6 +406,8 @@ async def main() -> None:
     request_url = os.environ.pop("ACTIONS_ID_TOKEN_REQUEST_URL")
     request_token = os.environ.pop("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
     instructions = Path(os.environ["REVIEW_INSTRUCTIONS"]).read_text(encoding="utf-8")
+    models, models_note = await asyncio.to_thread(pick_models, request_url, request_token)
+    print(f"models: {models}" + (f"; {models_note}" if models_note else ""))
     if billing == API:
         token_file = Path(os.environ["ANTHROPIC_IDENTITY_TOKEN_FILE"])
         write_token(
@@ -382,12 +415,12 @@ async def main() -> None:
         )
         refresher = asyncio.create_task(keep_token_fresh(token_file, request_url, request_token))
         try:
-            outcome = await review(review_dir, instructions)
+            outcome = await review(review_dir, instructions, models, models_note)
         finally:
             refresher.cancel()
             token_file.unlink(missing_ok=True)
     else:
-        outcome = await review(review_dir, instructions)
+        outcome = await review(review_dir, instructions, models, models_note)
     outcome["billing"] = billing
     (review_dir / "result.json").write_text(json.dumps(outcome))
     print(f"model {outcome['model']} ({outcome['route']}), "

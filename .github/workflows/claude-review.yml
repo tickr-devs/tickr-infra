@@ -348,9 +348,10 @@ jobs:
           turns=$(jq -r .turns "$result")
           model=$(jq -r .model "$result")
           route=$(jq -r .route "$result")
-          # The family name of the model id, capitalised: claude-opus-5-5 gives Opus.
-          [[ "$model" =~ ^claude-([a-z]+)- ]] || { echo "unknown model: $model"; exit 1; }
-          model_name="${BASH_REMATCH[1]^}"
+          # The family name, capitalised, of a model id (claude-<family>-<version>) or of a bare
+          # family name: both give, for example, Opus.
+          [[ "$model" =~ ^(claude-)?([a-z]+)(-|$) ]] || { echo "unknown model: $model"; exit 1; }
+          model_name="${BASH_REMATCH[2]^}"
           body="**Claude review ($model_name): $title** at $HEAD_SHA
 
           $(jq -r .summary "$result")
