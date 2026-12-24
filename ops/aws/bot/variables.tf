@@ -224,13 +224,3 @@ variable "auth_disk_gb" {
   type        = number
   default     = 1
 }
-
-variable "enrollment_record_keep_days" {
-  description = "Days each tickr-auth enrollment record is locked against delete and overwrite (S3 Object Lock, compliance mode; enrollment.tf), read by the bucket's default retention. Longer than any restore window of either store (data-disk snapshots: snapshot_keep_days), so a restored store always meets its record. 365: about a year of evidence; the bucket cannot be destroyed while a locked record exists. A whole number above snapshot_keep_days and at most 730 (two years), so a typo cannot lock records for decades: compliance retention can never be shortened."
-  type        = number
-  default     = 365
-  validation {
-    condition     = floor(var.enrollment_record_keep_days) == var.enrollment_record_keep_days && var.enrollment_record_keep_days > var.snapshot_keep_days && var.enrollment_record_keep_days <= 730
-    error_message = "enrollment_record_keep_days must be a whole number above snapshot_keep_days and at most 730."
-  }
-}
