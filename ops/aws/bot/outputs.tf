@@ -77,8 +77,3 @@ output "auth_revoke_port" {
   description = "The trading API's revoke port (variable auth_revoke_port), passed to tickr-auth-setup."
   value       = var.auth_revoke_port
 }
-
-output "enrollment_bucket" {
-  description = "Bucket of the create-only tickr-auth enrollment records, read and written by tickr-bot ops/auth-enroll.sh on the owner's Mac."
-  value       = aws_s3_bucket.enrollment.bucket
-}
