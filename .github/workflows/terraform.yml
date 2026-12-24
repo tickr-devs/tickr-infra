@@ -47,7 +47,9 @@ jobs:
     # ops/aws/bot service_uid, tickr-web's web/Dockerfile (USER uid:gid) against ops/aws/web
     # service_uid. tickr-auth likewise: server-image.yml TICKR_AUTH_UID/GID against auth_uid, and
     # tickr-bot config/auth.toml's listen port and revoke port against auth_port and
-    # auth_revoke_port (Caddy's route and the firewall rules). The off-server alarm likewise:
+    # auth_revoke_port (Caddy's route and the firewall rules). The credentials worker likewise:
+    # config/bot.toml [broker_keys] worker_uid and reader_uid (whom the API and the worker answer
+    # over their socket) against keys_uid and service_uid. The off-server alarm likewise:
     # config/bot.toml [offsite_alarm] file and refresh_seconds and [runtime]
     # watchdog_status_stale_seconds against offsite_alarm_file, offsite_refresh_seconds and
     # heartbeat_missing_seconds, runtime/offsite.py FILE_VERSION against
@@ -118,6 +120,17 @@ jobs:
           check test -n "$auth_port"
           check test "$auth_port" = "$port_tf"
           check test "$revoke_port" = "$revoke_tf"
+          read -r worker_uid reader_uid < <(python3 - bot.toml <<'PY'
+          import sys, tomllib
+          keys = tomllib.load(open(sys.argv[1], "rb"))["broker_keys"]
+          print(keys["worker_uid"], keys["reader_uid"])
+          PY
+          )
+          keys_tf=$(default_of ops/aws/bot/variables.tf keys_uid)
+          echo "keys: worker_uid $worker_uid, keys_uid $keys_tf; reader_uid $reader_uid, service_uid $bot_tf"
+          check test -n "$worker_uid"
+          check test "$worker_uid" = "$keys_tf"
+          check test "$reader_uid" = "$bot_tf"
           read -r offsite_file refresh_seconds stale_seconds < <(python3 - bot.toml <<'PY'
           import sys, tomllib
           raw = tomllib.load(open(sys.argv[1], "rb"))

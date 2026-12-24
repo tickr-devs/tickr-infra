@@ -8,7 +8,8 @@ measures it in CI.
     python3 ops/aws/checks/user_data_size.py ops/aws/bot ops/aws/web
 
 Rendering: ${files} becomes the runtime files' bundle as main.tf builds it (each file of
-`runtime_files`, in that order, after a line "#==> NAME", gzipped, base64), every other ${name}
+`runtime_files`, in that order, after a line "#==> NAME" and without its lines that are only a
+comment, gzipped, base64), every other ${name}
 a 64-character stand-in (longer than any real value: ids, versions, domains, sha256), and $${
 the literal ${. Both gzips use Terraform's level (Go's default, 6 in Python's terms). The script
 refuses a template directive (%{), which it does not render, and a runtime file that would
@@ -26,6 +27,7 @@ STAND_IN = "x" * 64  # Upper bound for one interpolated value; a sha256 is 64 ch
 
 
 LEVEL = 6  # Terraform's base64gzip: Go's default compression level, 6 in Python's terms.
+COMMENT_LINE = re.compile(r"^[ \t]*#( .*)?\n", re.MULTILINE)  # Left out of the bundle (main.tf).
 MARKER = "#==> "  # Line that starts each file in the bundle (main.tf, user-data.sh).
 
 
@@ -39,7 +41,7 @@ def bundle(stack: Path) -> str:
             sys.exit(f"{stack}/files/{name}: a line starts with {MARKER!r}, which splits the bundle")
         if not text.endswith("\n"):
             sys.exit(f"{stack}/files/{name}: empty or no final newline, which joins the next file")
-        parts.append(f"{MARKER}{name}\n{text}")
+        parts.append(f"{MARKER}{name}\n{COMMENT_LINE.sub('', text)}")
     raw = "".join(parts).encode("utf-8")
     return base64.b64encode(gzip.compress(raw, compresslevel=LEVEL, mtime=0)).decode()
 

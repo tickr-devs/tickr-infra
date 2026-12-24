@@ -1,0 +1,10 @@
+# Stops the credentials worker's containers when its uid's firewall rules are not exactly in place
+# (tickr-keys-firewall --guard). Started every minute by tickr-keys-guard.timer, and by OnFailure=
+# of tickr-keys-firewall.service.
+[Unit]
+Description=Tickr: stop the credentials worker if its firewall rules are gone
+After=docker.service tickr-keys-firewall.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tickr-keys-firewall --guard
