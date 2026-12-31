@@ -6,9 +6,10 @@
 #     of a new connection from another loopback address,
 #   - connections to the trading API's revoke port on 127.0.0.1,
 #   - connections to its mail relay on 127.0.0.1 (tickr-auth-mail.socket), which leads to the SES
-#     endpoint only,
+#     endpoint only (the host, not what is sent there: SES serves every AWS account at that name,
+#     so this is a way out for tickr-auth's own data if it is ever taken over),
 #   - nothing else: no other loopback port (the trading API, Docker, local resolvers), no
-#     instance metadata (the server role), no internet.
+#     instance metadata (the server role), no other internet address.
 # Instance metadata is refused to this uid by tickr-imds-block.service too, which Docker requires,
 # so the server role stays out of reach even when this chain fails.
 # Re-applied at every boot by tickr-auth-firewall.service, after tickr-imds-block and before

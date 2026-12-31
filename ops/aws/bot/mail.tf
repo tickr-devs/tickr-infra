@@ -36,9 +36,10 @@ resource "aws_iam_user_policy" "auth_mail" {
   policy = data.aws_iam_policy_document.auth_mail.json
 }
 
-# That key and the key that seals queued mail, as one JSON object {"NAME": "value"}, merged into
-# /run/tickr-auth/env by tickr-secrets once it has a value. Apart from tickr-auth/env because nobody
-# but the server can read that one back to add a name to it. Same read policy.
+# That key, as one JSON object {"NAME": "value"}, merged into /run/tickr-auth/env by tickr-secrets
+# once it has a value. Nothing else belongs here: replacing the key replaces the whole value.
+# Apart from tickr-auth/env because nobody but the server can read that one back to add a name to
+# it. Same read policy.
 resource "aws_secretsmanager_secret" "auth_mail" {
   count       = local.first ? 1 : 0
   name        = "tickr-auth/mail"

@@ -29,6 +29,7 @@ run "the_first_server_keeps_its_names" {
     condition = [
       aws_secretsmanager_secret.bot_env.name, aws_secretsmanager_secret.bot_apns.name,
       aws_secretsmanager_secret.bot_massive.name, aws_secretsmanager_secret.auth_env[0].name,
+      aws_secretsmanager_secret.auth_mail[0].name,
       aws_secretsmanager_secret.keys_env.name, aws_secretsmanager_secret.offsite_telegram.name,
       aws_iam_role.bot.name, aws_iam_instance_profile.bot.name, aws_security_group.bot.name,
       aws_iam_role.offsite.name, aws_lambda_function.offsite.function_name,
@@ -36,6 +37,7 @@ run "the_first_server_keeps_its_names" {
       ] == [
       "tickr-bot/env", "tickr-bot/apns",
       "tickr-bot/massive", "tickr-auth/env",
+      "tickr-auth/mail",
       "tickr-keys/env", "tickr-bot/offsite-telegram",
       "tickr-bot-server", "tickr-bot-server", "tickr-bot",
       "tickr-bot-offsite-alarm", "tickr-bot-offsite-alarm",
@@ -52,6 +54,18 @@ run "the_first_server_keeps_its_names" {
   assert {
     condition     = aws_iam_user.auth_mail[0].name == "tickr-auth-mail" && data.aws_iam_policy_document.auth_mail.statement[0].actions == toset(["ses:SendEmail"])
     error_message = "tickr-auth's mail user is renamed or may do more than send."
+  }
+
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.auth_mail.statement) == 1 &&
+      data.aws_iam_policy_document.auth_mail.statement[0].resources == toset(["arn:aws:ses:us-east-1:123456789012:identity/tickr.bot"]) &&
+      # By variable (two on one variable fail here), without the address, which only an apply knows.
+      { for c in data.aws_iam_policy_document.auth_mail.statement[0].condition : c.variable => c.test } ==
+      { "ses:FromAddress" = "StringEquals", "aws:SourceIp" = "IpAddress" } &&
+      { for c in data.aws_iam_policy_document.auth_mail.statement[0].condition : c.variable => c.values }["ses:FromAddress"] == tolist([var.auth_mail_from])
+    )
+    error_message = "tickr-auth's mail key may send from another address, domain or server."
   }
 
   assert {

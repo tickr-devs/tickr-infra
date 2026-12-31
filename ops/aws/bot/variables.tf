@@ -220,7 +220,7 @@ variable "auth_port" {
 }
 
 variable "auth_revoke_port" {
-  description = "Loopback TCP port of the trading API's revoke route, the only port tickr-auth may connect to. Must equal the port in tickr-bot config/auth.toml [revoke] url (checked by this repo's CI). Read by files/tickr-auth-firewall."
+  description = "Loopback TCP port of the trading API's revoke route, one of the two ports tickr-auth may connect to (the other is its mail relay's, files/tickr-auth-mail.socket). Must equal the port in tickr-bot config/auth.toml [revoke] url (checked by this repo's CI). Read by files/tickr-auth-firewall."
   type        = number
   default     = 8771
 }
