@@ -2,7 +2,7 @@
 # for this unit (docker-tickr.conf) but does not require it: a failure here must never stop the
 # bot. It starts tickr-auth-guard.service instead, which stops tickr-auth's containers.
 [Unit]
-Description=Tickr: tickr-auth may answer its port and reach only the revoke port
+Description=Tickr: tickr-auth may answer its port and reach only the revoke port and its mail relay
 Before=docker.service
 After=network-pre.target tickr-imds-block.service
 Wants=network-pre.target

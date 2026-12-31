@@ -64,6 +64,16 @@ class SplitTest(unittest.TestCase):
     def test_the_bot_without_a_market_key_is_as_before(self):
         self.assertEqual(self.written("bot", {"tickr-bot/env": {"A": "1"}})[:2], (0, "A='1'\n"))
 
+    def test_tickr_auths_mail_key_joins_its_file_once_it_has_a_value(self):
+        stored = {"tickr-auth/env": {"TICKR_AUTH_GRANT_KEY": "g"}, **ENV}
+        self.assertEqual(self.written("auth", stored)[:2], (0, "TICKR_AUTH_GRANT_KEY='g'\n"))
+        stored["tickr-auth/mail"] = {"TICKR_AUTH_SES_SECRET": "mail-secret"}
+        code, text, output = self.written("auth", stored)
+        self.assertEqual((code, text), (0, "TICKR_AUTH_GRANT_KEY='g'\n"
+                                           "TICKR_AUTH_SES_SECRET='mail-secret'\n"))
+        self.assertNotIn("mail-secret", output)
+        self.assertNotIn("SES", self.written("bot", stored)[1])
+
 
 if __name__ == "__main__":
     unittest.main()

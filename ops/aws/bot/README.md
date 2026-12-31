@@ -402,9 +402,12 @@ The account service (tickr-bot `docs/auth.md`, image `tickr-bot:auth-<commit>`, 
 | `aws_secretsmanager_secret.auth_env` (`tickr-auth/env`) | Its credential variables (`TICKR_AUTH_GRANT_KEY`, `TICKR_AUTH_DATA_KEY`, `TICKR_AUTH_REVOKE_TOKEN`), same read policy as `tickr-bot/env`. The server role reads both secrets, so the separation on the server is the host account and the file mode, not IAM. `tickr-auth-secrets.service` (`tickr-secrets auth`) writes them to `/run/tickr-auth/env`, 600, owner `tickr-auth`: the bot's account never holds them and tickr-auth never holds the bot's. |
 | `aws_ebs_volume.auth` (1 GiB gp3, encrypted, `prevent_destroy`) at `/srv/tickr/auth/data` | Its SQLite store ([store] `store_dir`), 0700 `tickr-auth`, on a disk of its own: never mounted into the bot's containers, and a restore of one service never rolls back the other. Snapshotted nightly with the data disk (same tag and policy). |
 | `/srv/tickr/auth/sync` (2750: setgid, owner `tickr-auth`, group = the bot account's group) | Folder of the snapshot socket tickr-auth serves the trading API (tickr-bot `[sync]` and `[api] auth_sync_*`): only tickr-auth can create or replace a file there; setgid gives the socket (0660) the bot's group, so the API's uid connects through its own primary group (no supplementary groups; tickr-auth refuses to serve a socket of another group); mounted read-write into tickr-auth's container and read-only into the API's. Both ends also check each other's uid (`SO_PEERCRED`). Made by `tickr-auth-setup`; unused while both switches are off. |
-| `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot after `tickr-imds-block`: it may answer on `auth_port` (packets from that port that open no connection) and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route), nothing else: no other loopback port, no instance metadata, no internet. Only refusing rules may precede its jump in OUTPUT; the apply moves a misplaced jump first. Metadata is also refused to the uid by `tickr-imds-block`, which Docker requires, so the server role stays out of reach when this chain fails. |
+| `tickr-auth-firewall` (+ `.service`) | One iptables/ip6tables chain for its uid, applied atomically at every boot after `tickr-imds-block`: it may answer on `auth_port` (packets from that port that open no connection) and connect to `127.0.0.1:auth_revoke_port` (the trading API's revoke route) and to its mail relay on `127.0.0.1:8772`, nothing else: no other loopback port, no instance metadata, no other internet address. The relay limits the host, not what is sent there: SES serves every AWS account at that name and the TLS is tickr-auth's own, so a taken-over tickr-auth could mail out what it holds with another account's keys (as it could already hand it out in its answers on `auth_port`). The chain keeps it from the server's other services and the server role; it does not keep its own data in. Only refusing rules may precede its jump in OUTPUT; the apply moves a misplaced jump first. Metadata is also refused to the uid by `tickr-imds-block`, which Docker requires, so the server role stays out of reach when this chain fails. |
 | `docker-tickr.conf` (drop-in for docker.service) | Docker requires `tickr-imds-block` (no container starts without it) and waits for `tickr-auth-firewall` without requiring it: a failed or restarted auth firewall never stops Docker or the bot. Its failure starts `tickr-auth-guard.service` (`OnFailure=`), which stops tickr-auth's containers only. Docker also waits, without requiring them, for `tickr-secrets.service`, `tickr-auth-secrets.service` and `tickr-keys-secrets.service` (each gives up after 120 s), so the env files exist before Docker restarts the containers that bind them. |
 | `tickr-auth-guard.timer` | Every minute `tickr-auth-firewall --guard` compares the rules with what they must be (chain exact, jump first in OUTPUT) and stops tickr-auth's containers if they differ or its settings in `auth.env` are not numbers, so a flush or reload while it runs stops it within a minute. The start below runs the same check first. |
+| `tickr-auth-mail.socket`, `.service` | Its way to SES, whose addresses change, so no firewall rule can name them. The relay (`systemd-socket-proxyd`, started by a connection) leads to `email.<region>.amazonaws.com:443` only and sees only TLS. In the container that name is `127.0.0.2` (tickr-bot `ops/auth/compose.yaml`); a nat rule brings port 443 of it to the relay's port. |
+| IAM user `tickr-auth-mail` (`mail.tf`) | May send mail from `auth_mail_from` only, and only from this server's address. tickr-auth is kept from the server role, so it has a key of its own. |
+| `aws_secretsmanager_secret.auth_mail` (`tickr-auth/mail`) | That key, merged into `/run/tickr-auth/env` once filled. About 0.40 USD a month. |
 | Alarm `tickr-bot-auth-guard` | Each time the guard stops tickr-auth it sends one point of `Tickr/Bot AuthGuardStopped`; any point mails the owner through `tickr-bot-alarms`, and the alarm mails OK a minute after the rules are back. About 0.10 USD a month (one alarm; the metric costs nothing in months without a point). |
 | uid numbers | `tickr-imds-block`, `tickr-auth-firewall` and `tickr-keys-firewall` take a uid only as a number without a leading zero: iptables would also take a name or a range (`0-4294967294` would refuse metadata to root's units too), and 0 is root. A bad value in `uid.env`, `auth.env` or `keys.env` fails `tickr-imds-block`, which Docker requires, so neither Docker nor the bot starts until it is corrected. |
 | Caddy route `/auth/v1/*` | To `127.0.0.1:auth_port` with the path and Host unchanged, `X-Forwarded-For` set to the TCP client, no `Cookie` passed in and no `Set-Cookie` out. Everything else still goes to the trading API; its revoke route has its own loopback port, which Caddy never forwards to. |
@@ -419,8 +422,8 @@ it to the server, mount it read-only on `/mnt/auth-restore`, run
 expect `('ok',)`, unmount, detach and delete that volume (cents, minutes).
 
 Monthly cost: the secret 0.40 USD, the disk 0.08 USD, its snapshots under 0.01 USD (a store of a
-few MB), the extra images in the registry under 0.05 USD, the guard's alarm 0.10 USD: about
-0.65 USD in all. The service
+few MB), the extra images in the registry under 0.05 USD, the guard's alarm 0.10 USD, the
+mail secret 0.40 USD: about 1.05 USD in all, and SES's 0.10 USD per thousand mails. The service
 itself runs on the existing server within the limits in its compose file.
 
 ### Install on the running server (once, while flat, after the apply)
@@ -449,6 +452,8 @@ send tickr-auth-firewall.service /etc/systemd/system/tickr-auth-firewall.service
 send tickr-auth-secrets.service /etc/systemd/system/tickr-auth-secrets.service 644
 send tickr-auth-guard.service /etc/systemd/system/tickr-auth-guard.service 644
 send tickr-auth-guard.timer /etc/systemd/system/tickr-auth-guard.timer 644
+send tickr-auth-mail.socket /etc/systemd/system/tickr-auth-mail.socket 644
+send tickr-auth-mail.service /etc/systemd/system/tickr-auth-mail.service 644
 send docker-tickr.conf /etc/systemd/system/docker.service.d/tickr.conf 644
 ARGS="$(terraform output -raw auth_uid) $(terraform output -raw auth_port) $(terraform output -raw auth_revoke_port) $(terraform output -raw auth_volume_id)"
 ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
@@ -456,7 +461,7 @@ ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScri
   --query Command.CommandId --output text)
 sleep 15; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
 ```
-The output must end with `tickr-auth-setup: done`, show the chain's three rules, and print
+The output must end with `tickr-auth-setup: done`, show the chain's four rules, and print
 `metadata-blocked`, `api-blocked` and `api-blocked-from-auth-port` (a connection from the
 service's own port on another loopback address, which `curl` cannot try). Then Caddy, whose drop-in now reads `auth.env`: send
 `caddy-tickr.conf` to `/etc/systemd/system/caddy.service.d/tickr.conf`, then the Caddyfile as in
@@ -480,6 +485,44 @@ sleep 10; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID"
 ```
 The output must show `rules for uid … in place` and `guard-ok`. `tickr-imds-block` keeps its
 rules from boot; the new unit file takes effect at the next boot.
+
+### tickr-auth's mail on a server installed before it
+
+`terraform apply` adds the mail user, its policy and the secret `tickr-auth/mail` (0.40 USD a
+month); nothing on the server changes. Then make the user's key,
+straight into the secret (nothing is printed or written to a file):
+```sh
+cd ~/Development/tickr-infra/ops/aws/bot && export AWS_PROFILE=tickr AWS_REGION=us-east-1
+aws iam create-access-key --user-name tickr-auth-mail --output json | python3 -c '
+import json, sys
+key = json.load(sys.stdin)["AccessKey"]
+print(json.dumps({"TICKR_AUTH_SES_KEY_ID": key["AccessKeyId"],
+                  "TICKR_AUTH_SES_SECRET": key["SecretAccessKey"]}))' \
+  | aws secretsmanager put-secret-value --secret-id tickr-auth/mail --secret-string file:///dev/stdin --query Name
+```
+With `send()` from the install above, the changed files. The guard's timer rests while the rules
+change, or it would stop tickr-auth for rules it does not know yet:
+```sh
+send tickr-secrets /usr/local/bin/tickr-secrets 755
+send tickr-auth-mail.socket /etc/systemd/system/tickr-auth-mail.socket 644
+send tickr-auth-mail.service /etc/systemd/system/tickr-auth-mail.service 644
+ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+  --parameters 'commands=["systemctl stop tickr-auth-guard.timer"]' --query Command.CommandId --output text); sleep 5
+send tickr-auth-firewall /usr/local/bin/tickr-auth-firewall 755
+send tickr-auth-setup /usr/local/bin/tickr-auth-setup 755
+ID=$(aws ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript \
+  --parameters 'commands=["systemctl daemon-reload","tickr-auth-firewall","tickr-auth-firewall --check","systemctl start tickr-auth-guard.timer","systemctl enable --now tickr-auth-mail.socket","systemctl restart tickr-auth-secrets && echo secrets-ok","sudo -u tickr-auth curl -s -m 10 -o /dev/null -w \"ses %{http_code}\\n\" --resolve email.us-east-1.amazonaws.com:443:127.0.0.2 https://email.us-east-1.amazonaws.com/","sudo -u tickr-auth curl -s -m 3 https://1.1.1.1/ || echo internet-blocked"]' \
+  --query Command.CommandId --output text)
+sleep 20; aws ssm get-command-invocation --command-id "$ID" --instance-id "$IID" --query '[Status,StandardOutputContent]' --output text
+```
+The output must show the rules in place, `secrets-ok`, `ses` with an HTTP status other than `000`
+(TLS with SES through the relay) and `internet-blocked`. If a step fails, start
+`tickr-auth-guard.timer` again. tickr-auth reads the new variables when its container is created
+anew, and sends mail only once tickr-bot's `config/auth.toml` `[email] enabled` is on.
+
+To replace the user's key: run the command above again (the secret holds nothing else, and a user may
+have two keys), restart `tickr-auth-secrets`, recreate the container, check one mail, then
+`aws iam delete-access-key` the old one.
 
 ### Start tickr-auth (after the owner's yes on its rollout)
 
@@ -506,7 +549,8 @@ sudo env TICKR_AUTH_IMAGE="$IMAGE" TICKR_AUTH_UID="$(id -u tickr-auth)" \
   TICKR_AUTH_DATA_HOST=/srv/tickr/auth/data TICKR_AUTH_SYNC_HOST=/srv/tickr/auth/sync \
   docker compose -f /srv/tickr/auth/etc/compose.yaml up -d
 ```
-The env file holds only `tickr-auth/env`'s names (`tickr-secrets auth` reads no other secret).
+The env file holds only the names of `tickr-auth/env` and `tickr-auth/mail` (`tickr-secrets auth`
+reads no other secret).
 Switching a feature on is a reviewed change of `auth.toml` in tickr-bot and a new image, never an
 edit on the server. `docker compose -p tickr-auth stop` stops it; the bot, its API and position protection never
 depend on it.
