@@ -134,6 +134,43 @@ Before the first server's next apply, check that `terraform workspace show` says
 the plan changes nothing by itself: the resources only it owns show as moved to an index (`[0]`,
 `moved.tf`), never as destroyed or replaced.
 
+## Shared market feed (first server only)
+
+One Massive connection for several bots while they trade on paper (tickr-bot `docs/feed-share.md`).
+A temporary piece: the first-boot script does not install it and Terraform does not know it, so
+removing it leaves nothing behind. It costs nothing more a month: it runs on the first server and
+keeps its secrets in `tickr-bot/massive`.
+
+| Part | What it is |
+|---|---|
+| Account `tickr-feed` (uid 1503, no other service's) | Runs the container and owns its env file. Not in the docker group, no home, no shell |
+| The container's own bridge network | It reaches neither the server's loopback ports nor the server role (metadata hop limit 1), so it has no firewall chain. Its port is published on `127.0.0.1` only |
+| `TICKR_FEED_*` names in `tickr-bot/massive` | Massive's own key (`TICKR_FEED_MASSIVE_KEY`) and each bot's token (`TICKR_FEED_TOKEN_FIRST`, …). `tickr-secrets feed` writes only these into `/run/tickr-feed/env` (600, `tickr-feed`), and no other service's file ever gets them |
+| `/etc/caddy/sites/feed.caddy` | The feed's public name, open only to the listed servers' addresses; any other caller's connection is closed. Each bot needs its token as well |
+
+Install, after the owner's yes and with the bot flat, with `IID` and `send()` from "Install on the
+running server" in the tickr-auth section. First the A record of `feed.tickr.bot`, pointing at
+`server_address`; then `files/Caddyfile` (below), and:
+
+```sh
+send tickr-secrets /usr/local/bin/tickr-secrets 755
+send ../feed/tickr-feed-setup /usr/local/bin/tickr-feed-setup 755
+send ../feed/tickr-feed-secrets.service /etc/systemd/system/tickr-feed-secrets.service 644
+send ../feed/docker-tickr-feed.conf /etc/systemd/system/docker.service.d/tickr-feed.conf 644
+```
+
+Then in an SSM session, with this server's address and that of every further server whose bot uses
+the feed (rerun it with the longer list when one is added):
+
+```sh
+sudo tickr-feed-setup 1503 8780 feed.tickr.bot <first server's address> <second server's address>
+```
+
+It checks the Caddy configuration before reloading it and keeps nothing of a refused one. The owner
+then writes `tickr-bot/massive` whole again with the feed's names in it, and `sudo systemctl restart
+tickr-feed-secrets` writes the env file. Starting the feed and pointing the bots at it: tickr-bot
+`docs/feed-share.md`. Undo: stop the container, `sudo tickr-feed-setup --remove`.
+
 ## Changes on a running server
 
 Terraform ignores a new Ubuntu image and changes to `user-data.sh` on the existing server, so an

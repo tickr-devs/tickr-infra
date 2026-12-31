@@ -9,6 +9,9 @@
 	auto_https disable_redirects
 }
 
+# Further names of this server, one file each, put there by the setup that serves it (feed/tickr-feed-setup).
+import /etc/caddy/sites/*.caddy
+
 {$TICKR_DOMAIN} {
 	# Browsers that saw it use only HTTPS for this host for a year. No
 	# includeSubDomains or preload: tickr.bot's own header already covers its subdomains.

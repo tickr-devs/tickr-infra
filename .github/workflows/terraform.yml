@@ -45,6 +45,9 @@ jobs:
           terraform workspace new second
           terraform workspace select default
           TF_WORKSPACE=second terraform test -filter=tests/further.tftest.hcl
+      - name: Which service's file gets which secret
+        if: matrix.stack == 'ops/aws/bot'
+        run: python3 ops/aws/checks/test_tickr_secrets.py
       - name: User data size
         # validate never renders templatefile(); this renders each first-boot script and fails
         # above EC2's 16 KB user-data limit (ops/aws/checks/user_data_size.py).
