@@ -11,7 +11,7 @@
 # logs and the metric's points stay inside AWS's free tier.
 
 locals {
-  offsite_bucket = "tickr-bot-offsite-${local.account}"
+  offsite_bucket = "${local.bot}-offsite-${local.account}"
   # The object takes the file's own name.
   offsite_object = var.offsite_alarm_file
 }
@@ -50,7 +50,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "offsite" {
 # values as in tickr-bot/env) as one JSON object. A secret of its own: the function must never
 # read tickr-bot/env, which holds the broker keys. Created empty and filled by the owner (README).
 resource "aws_secretsmanager_secret" "offsite_telegram" {
-  name        = "tickr-bot/offsite-telegram"
+  name        = "${local.bot}/offsite-telegram"
   description = "Telegram variables of the off-server alarm, JSON object of NAME to value; read only by the off-server alarm function"
 }
 
@@ -88,7 +88,7 @@ data "aws_iam_policy_document" "lambda_assume" {
 }
 
 resource "aws_iam_role" "offsite" {
-  name               = "tickr-bot-offsite-alarm"
+  name               = "${local.bot}-offsite-alarm"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
 }
 
@@ -117,7 +117,7 @@ resource "aws_iam_role_policy" "offsite" {
 }
 
 resource "aws_cloudwatch_log_group" "offsite" {
-  name              = "/aws/lambda/tickr-bot-offsite-alarm"
+  name              = "/aws/lambda/${local.bot}-offsite-alarm"
   retention_in_days = var.offsite_log_days
 }
 
@@ -128,7 +128,7 @@ data "archive_file" "offsite" {
 }
 
 resource "aws_lambda_function" "offsite" {
-  function_name    = "tickr-bot-offsite-alarm"
+  function_name    = "${local.bot}-offsite-alarm"
   description      = "Bot server heartbeat missing: Telegram, alert pushes and the Live Activity's silent alarm"
   role             = aws_iam_role.offsite.arn
   runtime          = "nodejs22.x"

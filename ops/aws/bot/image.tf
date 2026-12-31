@@ -2,7 +2,21 @@
 # with that commit, pushed here, pulled by the server. Tags are immutable, so a tag always means
 # the code of its commit, which the bot also records (TICKR_CODE_VERSION).
 
+# Every server runs the same image: the first server's stack owns the registry, the others read it.
+data "aws_ecr_repository" "shared" {
+  count = local.first ? 0 : 1
+  name  = "tickr-bot"
+}
+
+locals {
+  image_repository = {
+    arn = one(concat(aws_ecr_repository.bot[*].arn, data.aws_ecr_repository.shared[*].arn))
+    url = one(concat(aws_ecr_repository.bot[*].repository_url, data.aws_ecr_repository.shared[*].repository_url))
+  }
+}
+
 resource "aws_ecr_repository" "bot" {
+  count                = local.first ? 1 : 0
   name                 = "tickr-bot"
   image_tag_mutability = "IMMUTABLE"
   image_scanning_configuration {
@@ -11,7 +25,8 @@ resource "aws_ecr_repository" "bot" {
 }
 
 resource "aws_ecr_lifecycle_policy" "bot" {
-  repository = aws_ecr_repository.bot.name
+  count      = local.first ? 1 : 0
+  repository = aws_ecr_repository.bot[0].name
   policy = jsonencode({
     # An image matched by a rule is never expired by a lower-priority one, so deployed releases
     # (tag release-<commit>, added by tickr-image-pull) only ever count against releases_kept.
@@ -40,6 +55,7 @@ resource "aws_ecr_lifecycle_policy" "bot" {
 
 # GitHub Actions signs in with a short-lived OIDC token: no AWS key is stored in GitHub.
 resource "aws_iam_openid_connect_provider" "github" {
+  count          = local.first ? 1 : 0
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
   # Required by the provider; AWS checks GitHub's certificate against its own trusted CAs and no
@@ -48,11 +64,12 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 data "aws_iam_policy_document" "image_push_assume" {
+  count = local.first ? 1 : 0
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github.arn]
+      identifiers = [aws_iam_openid_connect_provider.github[0].arn]
     }
     condition {
       test     = "StringEquals"
@@ -69,12 +86,14 @@ data "aws_iam_policy_document" "image_push_assume" {
 }
 
 resource "aws_iam_role" "image_push" {
+  count                = local.first ? 1 : 0
   name                 = "tickr-image-push"
-  assume_role_policy   = data.aws_iam_policy_document.image_push_assume.json
+  assume_role_policy   = data.aws_iam_policy_document.image_push_assume[0].json
   max_session_duration = 3600
 }
 
 data "aws_iam_policy_document" "image_push" {
+  count = local.first ? 1 : 0
   statement {
     sid       = "Login"
     actions   = ["ecr:GetAuthorizationToken"]
@@ -86,14 +105,15 @@ data "aws_iam_policy_document" "image_push" {
       "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:BatchGetImage", "ecr:DescribeImages",
     ]
-    resources = [aws_ecr_repository.bot.arn]
+    resources = [local.image_repository.arn]
   }
 }
 
 resource "aws_iam_role_policy" "image_push" {
+  count  = local.first ? 1 : 0
   name   = "push-bot-image"
-  role   = aws_iam_role.image_push.id
-  policy = data.aws_iam_policy_document.image_push.json
+  role   = aws_iam_role.image_push[0].id
+  policy = data.aws_iam_policy_document.image_push[0].json
 }
 
 # The server pulls the image and may add any new tag to content already in the registry (PutImage;
@@ -108,12 +128,12 @@ data "aws_iam_policy_document" "bot_pull" {
   statement {
     sid       = "PullBotImage"
     actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability", "ecr:DescribeImages"]
-    resources = [aws_ecr_repository.bot.arn]
+    resources = [local.image_repository.arn]
   }
   statement {
     sid       = "MarkRelease"
     actions   = ["ecr:PutImage"]
-    resources = [aws_ecr_repository.bot.arn]
+    resources = [local.image_repository.arn]
   }
 }
 

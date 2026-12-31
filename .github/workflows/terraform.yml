@@ -35,6 +35,16 @@ jobs:
         run: |
           terraform -chdir=${{ matrix.stack }} init -backend=false -input=false
           terraform -chdir=${{ matrix.stack }} validate
+      - name: Names of the first and of a further bot server
+        # Plans with mock providers: the first server keeps its names (another name would replace a
+        # running resource), a further one (its own workspace) shares none with it.
+        if: matrix.stack == 'ops/aws/bot'
+        run: |
+          cd ops/aws/bot
+          terraform test -filter=tests/first.tftest.hcl
+          terraform workspace new second
+          terraform workspace select default
+          TF_WORKSPACE=second terraform test -filter=tests/further.tftest.hcl
       - name: User data size
         # validate never renders templatefile(); this renders each first-boot script and fails
         # above EC2's 16 KB user-data limit (ops/aws/checks/user_data_size.py).

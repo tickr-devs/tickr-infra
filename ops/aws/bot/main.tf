@@ -4,6 +4,11 @@
 # rules cover only machines tagged tickr:role=training, and the training machines cannot read
 # this secret. No SSH: sessions go through SSM, and the only open port is 443.
 #
+# One server per Terraform workspace: `default` is the first server, every other workspace is a
+# further user's, with its own state, disks, secrets, address and alarms (README, "A server for
+# another user"). What the servers share (the image registry, the snapshot rule, the account
+# service) is created by the first one only.
+#
 # Applying this stack starts a paid machine: only after the owner's yes on a named sum.
 
 data "aws_caller_identity" "me" {}
@@ -14,6 +19,11 @@ locals {
   account   = data.aws_caller_identity.me.account_id
   partition = data.aws_partition.current.partition
   role_tag  = "bot"
+  first     = terraform.workspace == "default"
+  # Ends every name of a further server ("-second"); the first server's names have no ending.
+  suffix    = local.first ? "" : "-${terraform.workspace}"
+  bot       = "tickr-bot${local.suffix}"
+  namespace = "Tickr/Bot${local.suffix}"
   subnet_id = coalesce(var.subnet_id, sort(data.aws_subnets.default.ids)[0])
   runtime_files = ["tickr-secrets", "tickr-secrets.service", "tickr-heartbeat",
     "tickr-heartbeat.service", "tickr-heartbeat.timer", "Caddyfile", "caddy-tickr.conf",
@@ -49,7 +59,7 @@ data "aws_ssm_parameter" "ubuntu" {
 # key) as one JSON object {"NAME": "value"}. Created empty: the owner puts the value from his
 # Mac (README); Terraform never holds it. Only the server role may read it.
 resource "aws_secretsmanager_secret" "bot_env" {
-  name        = "tickr-bot/env"
+  name        = "${local.bot}/env"
   description = "Tickr bot credential variables, JSON object of NAME to value; read only by the bot server role"
 }
 
@@ -85,7 +95,7 @@ resource "aws_secretsmanager_secret_policy" "bot_env" {
 # own. tickr-secrets merges both into one env file and refuses a name present in both. Read only
 # by the server and the off-server alarm function (policy below).
 resource "aws_secretsmanager_secret" "bot_apns" {
-  name        = "tickr-bot/apns"
+  name        = "${local.bot}/apns"
   description = "Tickr bot Apple push key variables, JSON object of NAME to value; read only by the bot server role and the off-server alarm function"
 }
 
@@ -118,7 +128,7 @@ resource "aws_secretsmanager_secret_policy" "bot_apns" {
 # tickr-bot/apns: tickr-bot/env cannot be read back to add a name to it. Written whole by the
 # owner from his Mac (README) and merged by tickr-secrets; same read policy as tickr-bot/env.
 resource "aws_secretsmanager_secret" "bot_massive" {
-  name        = "tickr-bot/massive"
+  name        = "${local.bot}/massive"
   description = "Tickr bot Massive key variable, JSON object of NAME to value; read only by the bot server role"
 }
 
@@ -132,12 +142,14 @@ resource "aws_secretsmanager_secret_policy" "bot_massive" {
 # tickr-auth account only, so the bot's account never holds them. Created empty and filled by the
 # owner (README, tickr-auth); same read policy as tickr-bot/env.
 resource "aws_secretsmanager_secret" "auth_env" {
+  count       = local.first ? 1 : 0
   name        = "tickr-auth/env"
   description = "tickr-auth credential variables, JSON object of NAME to value; read only by the bot server role"
 }
 
 resource "aws_secretsmanager_secret_policy" "auth_env" {
-  secret_arn = aws_secretsmanager_secret.auth_env.arn
+  count      = local.first ? 1 : 0
+  secret_arn = aws_secretsmanager_secret.auth_env[0].arn
   policy     = data.aws_iam_policy_document.bot_env.json
 }
 
@@ -147,7 +159,7 @@ resource "aws_secretsmanager_secret_policy" "auth_env" {
 # and filled by the owner (README, "Broker keys worker"); same read policy as tickr-bot/env. The
 # broker keys themselves are never here.
 resource "aws_secretsmanager_secret" "keys_env" {
-  name        = "tickr-keys/env"
+  name        = "tickr-keys${local.suffix}/env"
   description = "Broker keys worker's credential variables, JSON object of NAME to value; read only by the bot server role"
 }
 
@@ -169,7 +181,7 @@ data "aws_iam_policy_document" "ec2_assume" {
 }
 
 resource "aws_iam_role" "bot" {
-  name               = "tickr-bot-server"
+  name               = "${local.bot}-server"
   assume_role_policy = data.aws_iam_policy_document.ec2_assume.json
 }
 
@@ -183,13 +195,12 @@ data "aws_iam_policy_document" "bot" {
   statement {
     sid     = "ReadOwnSecret"
     actions = ["secretsmanager:GetSecretValue"]
-    resources = [
+    resources = concat([
       aws_secretsmanager_secret.bot_env.arn,
       aws_secretsmanager_secret.bot_apns.arn,
       aws_secretsmanager_secret.bot_massive.arn,
-      aws_secretsmanager_secret.auth_env.arn,
       aws_secretsmanager_secret.keys_env.arn,
-    ]
+    ], aws_secretsmanager_secret.auth_env[*].arn)
   }
   # The managed SSM policy allows reading any parameter; the server needs none.
   statement {
@@ -212,7 +223,7 @@ data "aws_iam_policy_document" "bot" {
     condition {
       test     = "StringEquals"
       variable = "cloudwatch:namespace"
-      values   = ["Tickr/Bot"]
+      values   = [local.namespace]
     }
   }
 }
@@ -224,14 +235,14 @@ resource "aws_iam_role_policy" "bot" {
 }
 
 resource "aws_iam_instance_profile" "bot" {
-  name = "tickr-bot-server"
+  name = "${local.bot}-server"
   role = aws_iam_role.bot.name
 }
 
 # --- Network --------------------------------------------------------------------------------
 
 resource "aws_security_group" "bot" {
-  name        = "tickr-bot"
+  name        = local.bot
   description = "Bot server: HTTPS in only when expose_api is on, all out"
   vpc_id      = data.aws_vpc.default.id
 
@@ -258,7 +269,7 @@ resource "aws_security_group" "bot" {
 resource "aws_eip" "bot" {
   domain = "vpc"
   tags = {
-    Name = "tickr-bot"
+    Name = local.bot
   }
 }
 
@@ -275,7 +286,7 @@ resource "aws_ebs_volume" "data" {
   type              = "gp3"
   encrypted         = true
   tags = {
-    Name           = "tickr-bot-data"
+    Name           = "${local.bot}-data"
     "tickr:role"   = local.role_tag
     "tickr:backup" = "nightly"
   }
@@ -289,6 +300,7 @@ resource "aws_ebs_volume" "data" {
 # with the data disk (same tag), and never mounted into the bot's containers. Its own disk, not a
 # folder on the data disk, so a restore of one service never rolls back the other.
 resource "aws_ebs_volume" "auth" {
+  count             = local.first ? 1 : 0
   availability_zone = data.aws_subnet.bot.availability_zone
   size              = var.auth_disk_gb
   type              = "gp3"
@@ -304,8 +316,9 @@ resource "aws_ebs_volume" "auth" {
 }
 
 resource "aws_volume_attachment" "auth" {
+  count       = local.first ? 1 : 0
   device_name = "/dev/sdg"
-  volume_id   = aws_ebs_volume.auth.id
+  volume_id   = aws_ebs_volume.auth[0].id
   instance_id = aws_instance.bot.id
   # Detaching under a running store risks it, never forced. Removing this attachment stops the
   # whole bot server first (stop_instance_before_detaching), so it is done only while flat.
@@ -353,13 +366,14 @@ resource "aws_instance" "bot" {
     aws_cli_sha256    = var.installers.aws_cli_sha256
     bot_domain        = var.bot_domain
     region            = var.region
-    image_repository  = aws_ecr_repository.bot.repository_url
+    image_repository  = local.image_repository.url
     service_uid       = var.service_uid
     auth_uid          = var.auth_uid
     keys_uid          = var.keys_uid
     auth_port         = var.auth_port
     auth_revoke_port  = var.auth_revoke_port
-    auth_volume_id    = aws_ebs_volume.auth.id
+    auth_volume_id    = local.first ? aws_ebs_volume.auth[0].id : ""
+    suffix            = local.suffix
     offsite_bucket    = local.offsite_bucket
     offsite_file      = var.offsite_alarm_file
     offsite_max_bytes = var.offsite_max_bytes
@@ -373,7 +387,7 @@ resource "aws_instance" "bot" {
   }))
 
   tags = {
-    Name         = "tickr-bot"
+    Name         = local.bot
     "tickr:role" = local.role_tag
   }
 
@@ -383,6 +397,14 @@ resource "aws_instance" "bot" {
     # user_data and user_data_base64 both: the running server was created with plain user_data,
     # so moving to the gzipped form must not count as a change either.
     ignore_changes = [ami, user_data, user_data_base64]
+    precondition {
+      condition     = can(regex("^[a-z][a-z0-9]{0,11}$", terraform.workspace))
+      error_message = "The workspace names the server: up to 12 small letters and digits, a letter first."
+    }
+    precondition {
+      condition     = local.first == (var.bot_domain == var.first_bot_domain)
+      error_message = "Only the first server (workspace default) answers at first_bot_domain: give this workspace its own bot_domain."
+    }
   }
 }
 
@@ -396,6 +418,8 @@ resource "aws_volume_attachment" "data" {
 
 # --- Nightly snapshots of the data disk -----------------------------------------------------
 
+# One rule for every server: it takes each volume tagged tickr:backup=nightly in the account.
+
 data "aws_iam_policy_document" "dlm_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -407,18 +431,21 @@ data "aws_iam_policy_document" "dlm_assume" {
 }
 
 resource "aws_iam_role" "dlm" {
+  count              = local.first ? 1 : 0
   name               = "tickr-bot-snapshots"
   assume_role_policy = data.aws_iam_policy_document.dlm_assume.json
 }
 
 resource "aws_iam_role_policy_attachment" "dlm" {
-  role       = aws_iam_role.dlm.name
+  count      = local.first ? 1 : 0
+  role       = aws_iam_role.dlm[0].name
   policy_arn = "arn:${local.partition}:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
 }
 
 resource "aws_dlm_lifecycle_policy" "data" {
+  count              = local.first ? 1 : 0
   description        = "Tickr bot data disk nightly"
-  execution_role_arn = aws_iam_role.dlm.arn
+  execution_role_arn = aws_iam_role.dlm[0].arn
   state              = "ENABLED"
 
   policy_details {
@@ -447,7 +474,7 @@ resource "aws_dlm_lifecycle_policy" "data" {
 # --- Machine alarms -------------------------------------------------------------------------
 
 resource "aws_sns_topic" "alarms" {
-  name = "tickr-bot-alarms"
+  name = "${local.bot}-alarms"
 }
 
 resource "aws_sns_topic_subscription" "owner" {
@@ -458,7 +485,7 @@ resource "aws_sns_topic_subscription" "owner" {
 
 # AWS host failure: move the server to healthy hardware (same id, address and disks), and mail.
 resource "aws_cloudwatch_metric_alarm" "system_check" {
-  alarm_name          = "tickr-bot-system-check"
+  alarm_name          = "${local.bot}-system-check"
   alarm_description   = "Bot server: AWS hardware check failed; the server is recovered onto new hardware"
   namespace           = "AWS/EC2"
   metric_name         = "StatusCheckFailed_System"
@@ -475,7 +502,7 @@ resource "aws_cloudwatch_metric_alarm" "system_check" {
 # Operating system hung or out of memory: mail only. A reboot is a decision for the owner, since
 # the bot may hold a position.
 resource "aws_cloudwatch_metric_alarm" "instance_check" {
-  alarm_name          = "tickr-bot-instance-check"
+  alarm_name          = "${local.bot}-instance-check"
   alarm_description   = "Bot server: the operating system does not answer AWS's check"
   namespace           = "AWS/EC2"
   metric_name         = "StatusCheckFailed_Instance"
@@ -493,7 +520,7 @@ resource "aws_cloudwatch_metric_alarm" "instance_check" {
 # charged for the surplus credits. Any charge in an hour mails the owner, so the server's size
 # is revisited on measured load instead of being found on the bill.
 resource "aws_cloudwatch_metric_alarm" "cpu_surplus_charged" {
-  alarm_name          = "tickr-bot-cpu-surplus-charged"
+  alarm_name          = "${local.bot}-cpu-surplus-charged"
   alarm_description   = "Bot server: CPU above the t3 baseline was billed this hour (unlimited credits)"
   namespace           = "AWS/EC2"
   metric_name         = "CPUSurplusCreditsCharged"
@@ -516,9 +543,9 @@ resource "aws_cloudwatch_metric_alarm" "cpu_surplus_charged" {
 # the pushes. The bot's own watchdog runs on this server and cannot report that. Missing data
 # counts as breaching, so a server that never started sending alarms too.
 resource "aws_cloudwatch_metric_alarm" "heartbeat" {
-  alarm_name          = "tickr-bot-heartbeat"
+  alarm_name          = "${local.bot}-heartbeat"
   alarm_description   = "Bot server: no heartbeat for ${var.heartbeat_missing_seconds} seconds (server or its API down, hung or cut off)"
-  namespace           = "Tickr/Bot"
+  namespace           = local.namespace
   metric_name         = "Heartbeat"
   statistic           = "SampleCount"
   period              = var.heartbeat_seconds
@@ -537,9 +564,10 @@ resource "aws_cloudwatch_metric_alarm" "heartbeat" {
 # tickr-auth-firewall.service fails at boot). Any point mails the owner; minutes without one count
 # as fine, so the alarm returns to OK, and mails again, a minute after the rules are back.
 resource "aws_cloudwatch_metric_alarm" "auth_guard" {
+  count               = local.first ? 1 : 0
   alarm_name          = "tickr-bot-auth-guard"
   alarm_description   = "Bot server: tickr-auth's firewall rules were not in place, so tickr-auth was stopped (sign-ins through api.tickr.bot/auth/v1 fail until it is fixed and started again)"
-  namespace           = "Tickr/Bot"
+  namespace           = local.namespace
   metric_name         = "AuthGuardStopped"
   statistic           = "Maximum"
   period              = 60

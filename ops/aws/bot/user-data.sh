@@ -89,7 +89,8 @@ chmod 644 /srv/tickr/etc/auth.env
 echo "TICKR_DOMAIN=${bot_domain}" > /srv/tickr/etc/domain.env
 chmod 644 /srv/tickr/etc/domain.env
 # Region for tickr-secrets, tickr-heartbeat and tickr-auth-guard, so it never depends on a lookup.
-echo "AWS_DEFAULT_REGION=${region}" > /srv/tickr/etc/aws.env
+# The suffix ends the names of this server's secrets and metrics; empty on the first server.
+printf 'AWS_DEFAULT_REGION=%s\nTICKR_SERVER_SUFFIX=%s\n' "${region}" "${suffix}" > /srv/tickr/etc/aws.env
 chmod 644 /srv/tickr/etc/aws.env
 # tickr-heartbeat's off-server alarm copy (offsite.tf).
 printf 'TICKR_OFFSITE_BUCKET=%s\nTICKR_OFFSITE_FILE=%s\nTICKR_OFFSITE_MAX_BYTES=%s\n' \
@@ -102,8 +103,11 @@ systemctl daemon-reload
 systemctl enable --now tickr-imds-block.service
 # tickr-auth's account, disk, uid and ports file, firewall and secret unit (files/tickr-auth-setup).
 # A failure here must not stop the bot's own setup below: tickr-auth simply stays unprepared.
-/usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id} \
-  || echo "tickr-auth-setup failed: tickr-auth stays off; rerun it through SSM (README)"
+# Only the first server has tickr-auth: a further one is given no volume for it.
+if [ -n "${auth_volume_id}" ]; then
+  /usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id} \
+    || echo "tickr-auth-setup failed: tickr-auth stays off; rerun it through SSM (README)"
+fi
 # The credentials worker's account, folders and secret unit (files/tickr-keys-setup); a failure
 # leaves only the worker unprepared.
 /usr/local/bin/tickr-keys-setup ${keys_uid} \

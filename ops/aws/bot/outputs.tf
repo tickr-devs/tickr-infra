@@ -30,12 +30,12 @@ output "offsite_telegram_secret" {
 
 output "image_repository" {
   description = "Registry the server pulls the release image from (tag = commit)."
-  value       = aws_ecr_repository.bot.repository_url
+  value       = local.image_repository.url
 }
 
 output "image_push_role" {
-  description = "Role the image workflow assumes; set it as the repository variable AWS_IMAGE_PUSH_ROLE (README)."
-  value       = aws_iam_role.image_push.arn
+  description = "Role the image workflow assumes; set it as the repository variable AWS_IMAGE_PUSH_ROLE (README). Null on a further server."
+  value       = one(aws_iam_role.image_push[*].arn)
 }
 
 output "service_uid" {
@@ -49,13 +49,13 @@ output "data_volume_id" {
 }
 
 output "auth_secret" {
-  description = "Secrets Manager secret the owner fills with tickr-auth's credential variables (README, tickr-auth)."
-  value       = aws_secretsmanager_secret.auth_env.name
+  description = "Secrets Manager secret the owner fills with tickr-auth's credential variables (README, tickr-auth). Null on a further server, which has no tickr-auth."
+  value       = one(aws_secretsmanager_secret.auth_env[*].name)
 }
 
 output "auth_volume_id" {
-  description = "Id of tickr-auth's data disk (aws_ebs_volume.auth), mounted at /srv/tickr/auth/data."
-  value       = aws_ebs_volume.auth.id
+  description = "Id of tickr-auth's data disk (aws_ebs_volume.auth), mounted at /srv/tickr/auth/data. Null on a further server."
+  value       = one(aws_ebs_volume.auth[*].id)
 }
 
 output "auth_uid" {
