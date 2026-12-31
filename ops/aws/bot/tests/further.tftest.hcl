@@ -54,6 +54,12 @@ run "a_further_server_has_names_of_its_own" {
     aws_iam_role.dlm, aws_ebs_volume.auth, aws_secretsmanager_secret.auth_env)) == 0
     error_message = "A further server creates something the first one owns."
   }
+
+  assert {
+    condition = alltrue([for s in data.aws_iam_policy_document.bot_pull.statement :
+    !contains(s.actions, "ecr:PutImage")])
+    error_message = "A further server may add tags to the registry every server is deployed from."
+  }
 }
 
 run "a_further_server_cannot_take_the_first_domain" {

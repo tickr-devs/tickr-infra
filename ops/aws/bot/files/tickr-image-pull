@@ -9,6 +9,8 @@
 # never written (a login left there by an older version is removed first). Then it adds the tag
 # release-<tag> to the same image in the registry, which the lifecycle rule never counts against
 # the newest-images limit, so a rollback or a rebuilt server can always pull a deployed release.
+# A further user's server (TICKR_SERVER_SUFFIX in aws.env) may not add tags: it takes only a commit
+# the first server has already marked, so a release goes to the first server first.
 # Never deploys: deploy-server.sh takes the commit next.
 set -euo pipefail
 
@@ -35,6 +37,14 @@ export AWS_DEFAULT_REGION
 [ -n "$TICKR_IMAGE_REPOSITORY" ] || { echo "tickr-image-pull: registry.env names no TICKR_IMAGE_REPOSITORY" >&2; exit 1; }
 registry=${TICKR_IMAGE_REPOSITORY%%/*}
 repository=${TICKR_IMAGE_REPOSITORY#*/}
+release="release-$tag"
+marked() {
+  aws ecr describe-images --repository-name "$repository" --image-ids imageTag="$release" >/dev/null 2>&1
+}
+if [ -n "$(sed -n 's/^TICKR_SERVER_SUFFIX=//p' /srv/tickr/etc/aws.env)" ] && ! marked; then
+  echo "tickr-image-pull: no $release in the registry (or it cannot be read); deploy this commit to the first server first" >&2
+  exit 1
+fi
 
 work=$(mktemp -d)
 # The login's own Docker config: on /run (tmpfs), mode 700, gone on exit and at the latest at the
@@ -50,12 +60,11 @@ aws ecr get-login-password \
 # error from Docker may still name it.
 DOCKER_CONFIG="$login" docker pull -q "$TICKR_IMAGE_REPOSITORY:$tag" >/dev/null
 
-release="release-$tag"
 digest_of() {
   aws ecr describe-images --repository-name "$repository" --image-ids imageTag="$1" \
     --query 'imageDetails[0].imageDigest' --output text
 }
-if aws ecr describe-images --repository-name "$repository" --image-ids imageTag="$release" >/dev/null 2>&1; then
+if marked; then
   if [ "$(digest_of "$release")" != "$(digest_of "$tag")" ]; then
     echo "tickr-image-pull: $release and $tag are different images in the registry; refusing" >&2
     exit 1

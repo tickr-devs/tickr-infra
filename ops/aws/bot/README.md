@@ -107,7 +107,11 @@ Each user's bot has a server of its own from this same stack, in a Terraform wor
 of everything that server owns (`tickr-bot-second/env`, alarm `tickr-bot-second-heartbeat`, metric
 namespace `Tickr/Bot-second`), and its state is a file of its own, so an apply for one server cannot
 touch another. A further server uses the first one's image registry and nightly snapshot rule, and
-has no tickr-auth: accounts stay on the first server.
+has no tickr-auth: accounts stay on the first server. None of tickr-auth's units is installed there,
+and `/auth/v1` on its name answers 502.
+
+A further server may pull release images but not mark them. `tickr-image-pull` there takes only a
+commit that already has its `release-<commit>` tag, so every release goes to the first server first.
 
 **It starts a second paid server**: about $30 a month with t3.small, its address, disks, secrets,
 alarms and snapshots. Only after the owner's yes on that sum.

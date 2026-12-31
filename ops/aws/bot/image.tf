@@ -119,6 +119,8 @@ resource "aws_iam_role_policy" "image_push" {
 # The server pulls the image and may add any new tag to content already in the registry (PutImage;
 # ECR has no condition key for the tag): tickr-image-pull marks a release with it. It cannot upload
 # layers or delete an image, and tags are immutable, so no existing tag can be moved.
+# A further server only pulls: one user's server must not add tags to the registry every server is
+# deployed from.
 data "aws_iam_policy_document" "bot_pull" {
   statement {
     sid       = "Login"
@@ -130,10 +132,13 @@ data "aws_iam_policy_document" "bot_pull" {
     actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability", "ecr:DescribeImages"]
     resources = [local.image_repository.arn]
   }
-  statement {
-    sid       = "MarkRelease"
-    actions   = ["ecr:PutImage"]
-    resources = [local.image_repository.arn]
+  dynamic "statement" {
+    for_each = local.first ? [local.image_repository.arn] : []
+    content {
+      sid       = "MarkRelease"
+      actions   = ["ecr:PutImage"]
+      resources = [statement.value]
+    }
   }
 }
 
