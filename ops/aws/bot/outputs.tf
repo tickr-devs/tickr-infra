@@ -68,6 +68,16 @@ output "keys_uid" {
   value       = var.keys_uid
 }
 
+output "feed_uid" {
+  description = "uid of the shared market feed's account, for feed/tickr-feed-setup."
+  value       = var.feed_uid
+}
+
+output "feed_port" {
+  description = "The shared market feed's loopback port, for feed/tickr-feed-setup."
+  value       = var.feed_port
+}
+
 output "auth_port" {
   description = "tickr-auth's loopback port (variable auth_port), passed to tickr-auth-setup."
   value       = var.auth_port
