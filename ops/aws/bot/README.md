@@ -100,6 +100,40 @@ file still serves the running server, but `/run` is memory: a reboot would leave
 the bot would not start. Before any reboot, write `tickr-bot/env` whole again from the Mac file
 (above), so both hold the same key.
 
+## A server for another user
+
+Each user's bot has a server of its own from this same stack, in a Terraform workspace of its own:
+`default` is the first server, any other workspace a further one. The workspace's name ends the name
+of everything that server owns (`tickr-bot-second/env`, alarm `tickr-bot-second-heartbeat`, metric
+namespace `Tickr/Bot-second`), and its state is a file of its own, so an apply for one server cannot
+touch another. A further server uses the first one's image registry and nightly snapshot rule, and
+has no tickr-auth: accounts stay on the first server. None of tickr-auth's units is installed there,
+and `/auth/v1` on its name answers 502.
+
+A further server may pull release images but not mark them. `tickr-image-pull` there takes only a
+commit that already has its `release-<commit>` tag, so every release goes to the first server first.
+
+**It starts a second paid server**: about $30 a month with t3.small, its address, disks, secrets,
+alarms and snapshots. Only after the owner's yes on that sum.
+
+```sh
+export AWS_PROFILE=tickr
+cd ~/Development/tickr-infra/ops/aws/bot
+terraform init
+terraform workspace new second        # once; afterwards: terraform workspace select second
+terraform apply -var alert_email='you@example.com' -var bot_domain='<its own name>' -var expose_api=true
+terraform workspace select default    # the first server again
+```
+
+The plan must show only things to add. `bot_domain` is refused while it is the first server's name.
+Then, as for the first server: confirm the alarm e-mail, point the name's A record at
+`server_address`, and fill the secrets under this server's names (`terraform output bot_secret`,
+`massive_secret`, `apns_secret`, `offsite_telegram_secret`).
+
+Before the first server's next apply, check that `terraform workspace show` says `default` and that
+the plan changes nothing by itself: the resources only it owns show as moved to an index (`[0]`,
+`moved.tf`), never as destroyed or replaced.
+
 ## Changes on a running server
 
 Terraform ignores a new Ubuntu image and changes to `user-data.sh` on the existing server, so an

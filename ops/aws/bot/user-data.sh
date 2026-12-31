@@ -64,12 +64,16 @@ put /etc/caddy/Caddyfile Caddyfile 644
 install -d /etc/systemd/system/caddy.service.d
 put /etc/systemd/system/caddy.service.d/tickr.conf caddy-tickr.conf 644
 put /etc/systemd/system/tickr-imds-block.service tickr-imds-block.service 644
-put /usr/local/bin/tickr-auth-setup tickr-auth-setup 755
-put /usr/local/bin/tickr-auth-firewall tickr-auth-firewall 755
-put /etc/systemd/system/tickr-auth-firewall.service tickr-auth-firewall.service 644
-put /etc/systemd/system/tickr-auth-guard.service tickr-auth-guard.service 644
-put /etc/systemd/system/tickr-auth-guard.timer tickr-auth-guard.timer 644
-put /etc/systemd/system/tickr-auth-secrets.service tickr-auth-secrets.service 644
+# Only the first server has tickr-auth: a further one is given no volume for it and gets none of its
+# units, so Docker's drop-in, which wants them, finds nothing to start.
+if [ -n "${auth_volume_id}" ]; then
+  put /usr/local/bin/tickr-auth-setup tickr-auth-setup 755
+  put /usr/local/bin/tickr-auth-firewall tickr-auth-firewall 755
+  put /etc/systemd/system/tickr-auth-firewall.service tickr-auth-firewall.service 644
+  put /etc/systemd/system/tickr-auth-guard.service tickr-auth-guard.service 644
+  put /etc/systemd/system/tickr-auth-guard.timer tickr-auth-guard.timer 644
+  put /etc/systemd/system/tickr-auth-secrets.service tickr-auth-secrets.service 644
+fi
 put /usr/local/bin/tickr-keys-setup tickr-keys-setup 755
 put /usr/local/bin/tickr-keys-firewall tickr-keys-firewall 755
 put /etc/systemd/system/tickr-keys-firewall.service tickr-keys-firewall.service 644
@@ -82,14 +86,16 @@ put /etc/systemd/system/docker.service.d/tickr.conf docker-tickr.conf 644
 echo "TICKR_SERVICE_UID=${service_uid}" > /srv/tickr/etc/uid.env
 chmod 644 /srv/tickr/etc/uid.env
 # tickr-auth's uid and ports (not secrets), for tickr-imds-block, its firewall and Caddy; written
-# again, with the same values, by tickr-auth-setup.
+# again, with the same values, by tickr-auth-setup. A further server keeps the file, without which
+# Caddy does not start; nothing listens on the port there, so /auth/v1 answers 502.
 printf 'TICKR_AUTH_UID=%s\nTICKR_AUTH_PORT=%s\nTICKR_AUTH_REVOKE_PORT=%s\n' \
   ${auth_uid} ${auth_port} ${auth_revoke_port} > /srv/tickr/etc/auth.env
 chmod 644 /srv/tickr/etc/auth.env
 echo "TICKR_DOMAIN=${bot_domain}" > /srv/tickr/etc/domain.env
 chmod 644 /srv/tickr/etc/domain.env
 # Region for tickr-secrets, tickr-heartbeat and tickr-auth-guard, so it never depends on a lookup.
-echo "AWS_DEFAULT_REGION=${region}" > /srv/tickr/etc/aws.env
+# The suffix ends the names of this server's secrets and metrics; empty on the first server.
+printf 'AWS_DEFAULT_REGION=%s\nTICKR_SERVER_SUFFIX=%s\n' "${region}" "${suffix}" > /srv/tickr/etc/aws.env
 chmod 644 /srv/tickr/etc/aws.env
 # tickr-heartbeat's off-server alarm copy (offsite.tf).
 printf 'TICKR_OFFSITE_BUCKET=%s\nTICKR_OFFSITE_FILE=%s\nTICKR_OFFSITE_MAX_BYTES=%s\n' \
@@ -102,8 +108,13 @@ systemctl daemon-reload
 systemctl enable --now tickr-imds-block.service
 # tickr-auth's account, disk, uid and ports file, firewall and secret unit (files/tickr-auth-setup).
 # A failure here must not stop the bot's own setup below: tickr-auth simply stays unprepared.
-/usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id} \
-  || echo "tickr-auth-setup failed: tickr-auth stays off; rerun it through SSM (README)"
+if [ -n "${auth_volume_id}" ]; then
+  /usr/local/bin/tickr-auth-setup ${auth_uid} ${auth_port} ${auth_revoke_port} ${auth_volume_id} \
+    || echo "tickr-auth-setup failed: tickr-auth stays off; rerun it through SSM (README)"
+else
+  # The bot's API mounts this folder and refuses to start without it: empty, root's, no socket.
+  install -d -m 755 /srv/tickr/auth/sync
+fi
 # The credentials worker's account, folders and secret unit (files/tickr-keys-setup); a failure
 # leaves only the worker unprepared.
 /usr/local/bin/tickr-keys-setup ${keys_uid} \

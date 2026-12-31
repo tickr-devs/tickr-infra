@@ -46,6 +46,12 @@ variable "bot_domain" {
   default     = "api.tickr.bot"
 }
 
+variable "first_bot_domain" {
+  description = "Name of the first server (workspace default), whose apply it must equal bot_domain in; every other workspace is refused while its bot_domain is this one, so a further server never takes the first one's certificate. Read by the server's precondition."
+  type        = string
+  default     = "api.tickr.bot"
+}
+
 variable "heartbeat_seconds" {
   description = "Period of the tickr-bot-heartbeat alarm in seconds. The server sends a high-resolution point every 10 seconds (files/tickr-heartbeat.timer), which fills a period of either value CloudWatch takes for a high-resolution alarm, 10 or 30."
   type        = number
