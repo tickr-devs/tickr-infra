@@ -5,6 +5,8 @@
 #     port that do not open a connection (! --syn), so the uid cannot use the port as the source
 #     of a new connection from another loopback address,
 #   - connections to the trading API's revoke port on 127.0.0.1,
+#   - connections to its mail relay on 127.0.0.1 (tickr-auth-mail.socket), which leads to the SES
+#     endpoint only,
 #   - nothing else: no other loopback port (the trading API, Docker, local resolvers), no
 #     instance metadata (the server role), no internet.
 # Instance metadata is refused to this uid by tickr-imds-block.service too, which Docker requires,
@@ -64,9 +66,11 @@ for name in uid port revoke; do
 done
 
 chain=TICKR-AUTH-OUT
+mail=8772  # the port tickr-auth-mail.socket listens on
 rules() {  # $1 = loopback address: the chain's rules, in iptables -S form
   echo "-A $chain -o lo -p tcp -m tcp --sport $port ! --tcp-flags FIN,SYN,RST,ACK SYN -j ACCEPT"
   echo "-A $chain -d $1 -o lo -p tcp -m tcp --dport $revoke -j ACCEPT"
+  echo "-A $chain -d $1 -o lo -p tcp -m tcp --dport $mail -j ACCEPT"
 }
 apply() {  # $1 = iptables or ip6tables, $2 = loopback address
   # Declaring the chain in the restore input empties it; the new rules replace the old ones in
@@ -105,7 +109,7 @@ check() {  # $1 = iptables or ip6tables, $2 = loopback address, $3 = the REJECT 
   jump_placed "$1" \
     || { echo "tickr-auth-firewall: $1 OUTPUT does not send uid $uid to $chain first" >&2; exit 1; }
 }
-# The revoke route binds IPv4 loopback only; ::1 keeps the IPv6 chain's shape.
+# The revoke route and the mail relay bind IPv4 loopback only; ::1 keeps the IPv6 chain's shape.
 checks() {
   check iptables 127.0.0.1/32 "-A $chain -j REJECT --reject-with icmp-port-unreachable"
   check ip6tables ::1/128 "-A $chain -j REJECT --reject-with icmp6-port-unreachable"
@@ -124,4 +128,4 @@ if [ "$mode" = guard ]; then
 fi
 apply iptables 127.0.0.1
 apply ip6tables ::1
-echo "tickr-auth-firewall: uid $uid limited to port $port answers and revoke port $revoke"
+echo "tickr-auth-firewall: uid $uid limited to port $port answers, revoke port $revoke and mail relay $mail"

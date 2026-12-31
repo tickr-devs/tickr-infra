@@ -29,7 +29,7 @@ locals {
     "tickr-heartbeat.service", "tickr-heartbeat.timer", "Caddyfile", "caddy-tickr.conf",
     "tickr-image-pull", "tickr-imds-block.service", "tickr-auth-secrets.service",
     "tickr-auth-setup", "tickr-auth-firewall", "tickr-auth-firewall.service", "tickr-auth-guard.service",
-    "tickr-auth-guard.timer", "tickr-keys-setup", "tickr-keys-firewall", "tickr-keys-firewall.service",
+    "tickr-auth-guard.timer", "tickr-auth-mail.socket", "tickr-auth-mail.service", "tickr-keys-setup", "tickr-keys-firewall", "tickr-keys-firewall.service",
     "tickr-keys-guard.service", "tickr-keys-guard.timer", "tickr-keys-secrets.service",
   "docker-tickr.conf"]
 }
@@ -200,7 +200,7 @@ data "aws_iam_policy_document" "bot" {
       aws_secretsmanager_secret.bot_apns.arn,
       aws_secretsmanager_secret.bot_massive.arn,
       aws_secretsmanager_secret.keys_env.arn,
-    ], aws_secretsmanager_secret.auth_env[*].arn)
+    ], aws_secretsmanager_secret.auth_env[*].arn, aws_secretsmanager_secret.auth_mail[*].arn)
   }
   # The managed SSM policy allows reading any parameter; the server needs none.
   statement {

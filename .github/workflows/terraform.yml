@@ -57,7 +57,8 @@ jobs:
     # ops/aws/bot service_uid, tickr-web's web/Dockerfile (USER uid:gid) against ops/aws/web
     # service_uid. tickr-auth likewise: server-image.yml TICKR_AUTH_UID/GID against auth_uid, and
     # tickr-bot config/auth.toml's listen port and revoke port against auth_port and
-    # auth_revoke_port (Caddy's route and the firewall rules). The credentials worker likewise:
+    # auth_revoke_port (Caddy's route and the firewall rules), and its [email] sender and ses_region
+    # against auth_mail_from and region (who may send tickr-auth's mail, and through where). The credentials worker likewise:
     # config/bot.toml [broker_keys] worker_uid and reader_uid (whom the API and the worker answer
     # over their socket) against keys_uid and service_uid. The off-server alarm likewise:
     # config/bot.toml [offsite_alarm] file and refresh_seconds and [runtime]
@@ -92,6 +93,9 @@ jobs:
           PY
           }
           default_uid() { default_of "$1" service_uid; }
+          text_default() {  # $1 variable name in ops/aws/bot: its default, a string
+            sed -n '/^variable "'"$1"'"/,/^}/s/^ *default *= *"\(.*\)"$/\1/p' ops/aws/bot/variables.tf
+          }
           raw=https://raw.githubusercontent.com/tickr-devs
           curl -fsSL "$raw/tickr-bot/main/.github/workflows/server-image.yml" -o bot-image.yml
           curl -fsSL "$raw/tickr-web/main/web/Dockerfile" -o web-Dockerfile
@@ -130,6 +134,18 @@ jobs:
           check test -n "$auth_port"
           check test "$auth_port" = "$port_tf"
           check test "$revoke_port" = "$revoke_tf"
+          read -r sender ses_region < <(python3 - auth.toml <<'PY'
+          import sys, tomllib
+          email = tomllib.load(open(sys.argv[1], "rb"))["email"]
+          print(email["sender"], email["ses_region"])
+          PY
+          )
+          from_tf=$(text_default auth_mail_from)
+          region_tf=$(text_default region)
+          echo "mail: sender $sender/$from_tf, region $ses_region/$region_tf"
+          check test -n "$sender"
+          check test "$sender" = "$from_tf"
+          check test "$ses_region" = "$region_tf"
           read -r worker_uid reader_uid < <(python3 - bot.toml <<'PY'
           import sys, tomllib
           keys = tomllib.load(open(sys.argv[1], "rb"))["broker_keys"]
@@ -148,7 +164,7 @@ jobs:
           print(offsite["file"], offsite["refresh_seconds"], raw["runtime"]["watchdog_status_stale_seconds"])
           PY
           )
-          file_tf=$(sed -n '/^variable "offsite_alarm_file"/,/^}/s/^ *default *= *"\(.*\)"$/\1/p' ops/aws/bot/variables.tf)
+          file_tf=$(text_default offsite_alarm_file)
           missing_tf=$(default_of ops/aws/bot/variables.tf heartbeat_missing_seconds)
           refresh_tf=$(default_of ops/aws/bot/variables.tf offsite_refresh_seconds)
           version_bot=$(sed -n 's/^FILE_VERSION = \([0-9]*\).*/\1/p' offsite.py)

@@ -73,6 +73,8 @@ if [ -n "${auth_volume_id}" ]; then
   put /etc/systemd/system/tickr-auth-guard.service tickr-auth-guard.service 644
   put /etc/systemd/system/tickr-auth-guard.timer tickr-auth-guard.timer 644
   put /etc/systemd/system/tickr-auth-secrets.service tickr-auth-secrets.service 644
+  put /etc/systemd/system/tickr-auth-mail.socket tickr-auth-mail.socket 644
+  put /etc/systemd/system/tickr-auth-mail.service tickr-auth-mail.service 644
 fi
 put /usr/local/bin/tickr-keys-setup tickr-keys-setup 755
 put /usr/local/bin/tickr-keys-firewall tickr-keys-firewall 755

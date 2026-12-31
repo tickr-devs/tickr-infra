@@ -225,6 +225,16 @@ variable "auth_revoke_port" {
   default     = 8771
 }
 
+variable "auth_mail_from" {
+  description = "The one address tickr-auth's mail may come from. Must equal tickr-bot config/auth.toml [email] sender (checked by this repo's CI), on a domain SES has verified (ops/aws/web). Read by mail.tf."
+  type        = string
+  default     = "signin@tickr.bot"
+  validation {
+    condition     = can(regex("^[a-z0-9.-]+@[a-z0-9.-]+$", var.auth_mail_from))
+    error_message = "auth_mail_from must be one plain address."
+  }
+}
+
 variable "auth_disk_gb" {
   description = "Size of tickr-auth's own encrypted data disk, GiB (its SQLite store: accounts, passkeys, sessions; kilobytes to a few MB). 1 is gp3's minimum, about 0.08 USD a month."
   type        = number

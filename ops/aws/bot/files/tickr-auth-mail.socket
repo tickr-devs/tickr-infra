@@ -1,0 +1,16 @@
+# tickr-auth's way to its mail service, SES, whose addresses change and which that account's
+# firewall rules can therefore not name. The account may connect to this loopback port only; the
+# relay behind it (tickr-auth-mail.service) knows one destination. TLS runs from tickr-auth to
+# SES, checked against the SES name, so the relay sees and can change nothing.
+# In tickr-auth's container the SES name is 127.0.0.2 (tickr-bot ops/auth/compose.yaml), port 443.
+# Caddy holds port 443 of every address, so a nat rule brings that one address and port here.
+# The port is also in files/tickr-auth-firewall.
+[Unit]
+Description=Tickr: loopback port of tickr-auth's mail relay
+
+[Socket]
+ListenStream=127.0.0.1:8772
+ExecStartPost=/bin/sh -c 'iptables -t nat -C OUTPUT -d 127.0.0.2/32 -p tcp --dport 443 -j REDIRECT --to-ports 8772 2>/dev/null || iptables -t nat -I OUTPUT -d 127.0.0.2/32 -p tcp --dport 443 -j REDIRECT --to-ports 8772'
+
+[Install]
+WantedBy=sockets.target

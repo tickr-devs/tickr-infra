@@ -1,0 +1,23 @@
+# Relays tickr-auth's mail connections (tickr-auth-mail.socket) to the SES endpoint of the
+# server's region and nowhere else. The host's resolver finds its address for each connection,
+# so a changed one needs no rule. Started by a connection, gone after a minute without one.
+[Unit]
+Description=Tickr: tickr-auth's mail connections to SES
+Requires=tickr-auth-mail.socket
+After=tickr-auth-mail.socket network-online.target
+
+[Service]
+Type=notify
+EnvironmentFile=/srv/tickr/etc/aws.env
+# One sender mails one message at a time; 4 leaves room for a connection still closing.
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=4 --exit-idle-time=60s email.${AWS_DEFAULT_REGION}.amazonaws.com:443
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+# Never the instance metadata (the server role).
+IPAddressDeny=169.254.169.254
+MemoryMax=32M

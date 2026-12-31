@@ -50,6 +50,11 @@ run "the_first_server_keeps_its_names" {
   }
 
   assert {
+    condition     = aws_iam_user.auth_mail[0].name == "tickr-auth-mail" && data.aws_iam_policy_document.auth_mail.statement[0].actions == toset(["ses:SendEmail"])
+    error_message = "tickr-auth's mail user is renamed or may do more than send."
+  }
+
+  assert {
     condition     = length(aws_ecr_repository.bot) == 1 && length(aws_dlm_lifecycle_policy.data) == 1 && length(aws_ebs_volume.auth) == 1
     error_message = "The first server owns the registry, the snapshot rule and tickr-auth's disk."
   }

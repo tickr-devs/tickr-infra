@@ -14,7 +14,8 @@
 #     the bot's group, so the API's account can connect through its own group with no
 #     supplementary groups; its container mounts the folder read-only;
 #   - tickr-auth-firewall.service and tickr-auth-guard.timer enabled and started,
-#     tickr-auth-secrets.service enabled.
+#     tickr-auth-secrets.service enabled;
+#   - tickr-auth-mail.socket, its way to the mail service, enabled and started.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
@@ -84,4 +85,6 @@ systemctl enable --now tickr-auth-guard.timer
 # Empty until the owner fills tickr-auth/env: a failure here is noted, never fatal.
 systemctl enable tickr-auth-secrets.service
 systemctl start tickr-auth-secrets.service || echo "tickr-auth-secrets: secret not filled yet"
+# Without the relay tickr-auth only cannot send mail: noted, never fatal.
+systemctl enable --now tickr-auth-mail.socket || echo "tickr-auth-mail: relay not started"
 echo "tickr-auth-setup: done"

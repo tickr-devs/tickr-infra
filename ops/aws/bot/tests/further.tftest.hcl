@@ -51,7 +51,8 @@ run "a_further_server_has_names_of_its_own" {
   assert {
     condition = length(concat(aws_ecr_repository.bot, aws_ecr_lifecycle_policy.bot,
       aws_iam_openid_connect_provider.github, aws_iam_role.image_push, aws_dlm_lifecycle_policy.data,
-    aws_iam_role.dlm, aws_ebs_volume.auth, aws_secretsmanager_secret.auth_env)) == 0
+    aws_iam_role.dlm, aws_ebs_volume.auth, aws_secretsmanager_secret.auth_env, aws_iam_user.auth_mail,
+    aws_secretsmanager_secret.auth_mail)) == 0
     error_message = "A further server creates something the first one owns."
   }
 
