@@ -86,8 +86,8 @@ put /etc/systemd/system/docker.service.d/tickr.conf docker-tickr.conf 644
 echo "TICKR_SERVICE_UID=${service_uid}" > /srv/tickr/etc/uid.env
 chmod 644 /srv/tickr/etc/uid.env
 # tickr-auth's uid and ports (not secrets), for tickr-imds-block, its firewall and Caddy; written
-# again, with the same values, by tickr-auth-setup. A further server keeps the file, which Caddy and
-# tickr-imds-block need to start; nothing listens on the port there, so /auth/v1 answers 502.
+# again, with the same values, by tickr-auth-setup. A further server keeps the file, without which
+# Caddy does not start; nothing listens on the port there, so /auth/v1 answers 502.
 printf 'TICKR_AUTH_UID=%s\nTICKR_AUTH_PORT=%s\nTICKR_AUTH_REVOKE_PORT=%s\n' \
   ${auth_uid} ${auth_port} ${auth_revoke_port} > /srv/tickr/etc/auth.env
 chmod 644 /srv/tickr/etc/auth.env

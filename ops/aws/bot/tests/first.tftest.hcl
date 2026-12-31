@@ -53,6 +53,12 @@ run "the_first_server_keeps_its_names" {
     condition     = length(aws_ecr_repository.bot) == 1 && length(aws_dlm_lifecycle_policy.data) == 1 && length(aws_ebs_volume.auth) == 1
     error_message = "The first server owns the registry, the snapshot rule and tickr-auth's disk."
   }
+
+  assert {
+    condition = length([for s in data.aws_iam_policy_document.bot_pull.statement :
+    s if contains(s.actions, "ecr:PutImage")]) == 1
+    error_message = "The first server cannot mark a release, so no server can be given a new one."
+  }
 }
 
 run "the_first_server_keeps_its_domain" {
