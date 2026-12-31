@@ -225,6 +225,26 @@ variable "auth_revoke_port" {
   default     = 8771
 }
 
+variable "feed_uid" {
+  description = "uid and gid of the first server's tickr-feed account, which runs the shared market feed (tickr-bot ops/feedshare/compose.yaml takes it as TICKR_FEED_UID, so the image holds no copy). Must differ from service_uid, auth_uid and keys_uid, so no other service can read its secrets. Read by the README's tickr-feed-setup command (output feed_uid)."
+  type        = number
+  default     = 1503
+  validation {
+    condition     = !contains([var.service_uid, var.auth_uid, var.keys_uid], var.feed_uid)
+    error_message = "feed_uid must differ from service_uid, auth_uid and keys_uid."
+  }
+}
+
+variable "feed_port" {
+  description = "Loopback TCP port the shared market feed is published on. Must equal tickr-bot config/feed-share.toml [server] listen_port (CI job server-uids checks) and differ from auth_port and auth_revoke_port. Read by the README's tickr-feed-setup command (output feed_port), which puts it into Caddy's route."
+  type        = number
+  default     = 8780
+  validation {
+    condition     = !contains([var.auth_port, var.auth_revoke_port], var.feed_port)
+    error_message = "feed_port must differ from auth_port and auth_revoke_port."
+  }
+}
+
 variable "auth_disk_gb" {
   description = "Size of tickr-auth's own encrypted data disk, GiB (its SQLite store: accounts, passkeys, sessions; kilobytes to a few MB). 1 is gp3's minimum, about 0.08 USD a month."
   type        = number
