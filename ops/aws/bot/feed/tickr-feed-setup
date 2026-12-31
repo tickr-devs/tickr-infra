@@ -1,0 +1,138 @@
+#!/bin/bash
+# Prepares the first server for the shared market feed (tickr-bot docs/feed-share.md); run as root,
+# safe to rerun, for example with one more bot's address.
+#   tickr-feed-setup <uid> <port> <name> <bot address>...
+#     uid          of the account tickr-feed (Terraform variable feed_uid), no other service's
+#     port         the feed's loopback port (Terraform variable feed_port), no other service's
+#     name         its public name ([server] public_host), whose A record points at this server
+#     bot address  public IPv4 address of each server whose bot may use it, this server's own too
+# Its two units (feed/) are already in place. Never starts the feed and never touches the bot, its
+# containers or Docker.
+#   - account tickr-feed: not in the docker group, no home, no shell;
+#   - /srv/tickr/etc/feed.env: the uid (not a secret) for tickr-imds-block.service, and the metadata
+#     refusal for it now. The rule holds the feed from the server role if it runs with host
+#     networking; the bridge network of its compose file keeps it from the loopback ports as well;
+#   - /srv/tickr/feed/etc for its compose file and settings;
+#   - /etc/caddy/sites/feed.caddy: the name, open to the given addresses only. Every bot still needs
+#     its own token;
+#   - tickr-feed-secrets.service enabled.
+# Undo: tickr-feed-setup --remove (stop the feed's container first). It deletes all of the above,
+# the two units and the folder /srv/tickr/feed; the script itself and the secret's names stay.
+set -euo pipefail
+
+site=/etc/caddy/sites/feed.caddy
+refuse_metadata=(OUTPUT -d 169.254.169.254 -m owner --uid-owner)
+reload_caddy() { # the whole file is checked first, with the values the running Caddy has
+  (
+    set -a
+    for file in domain ports auth; do . "/srv/tickr/etc/$file.env"; done
+    set +a
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  ) || return 1
+  if systemctl is-active --quiet caddy; then systemctl reload caddy; fi
+}
+
+if [ "${1:-}" = --remove ] && [ "$#" -eq 1 ]; then
+  if docker ps -q --filter label=com.docker.compose.project=tickr-feed | grep -q .; then
+    echo "tickr-feed-setup: the feed still runs, stop it first" >&2
+    exit 1
+  fi
+  rm -f "$site"
+  reload_caddy
+  if [ -d /etc/caddy/sites ]; then rmdir --ignore-fail-on-non-empty /etc/caddy/sites; fi
+  # The drop-in goes with the unit: its Wants= would start the unit, and write the secrets, at
+  # every boot.
+  systemctl disable --now tickr-feed-secrets.service || true # already gone on a second run
+  rm -f /etc/systemd/system/docker.service.d/tickr-feed.conf /etc/systemd/system/tickr-feed-secrets.service
+  systemctl daemon-reload
+  rm -rf /run/tickr-feed /srv/tickr/feed
+  if uid=$(id -u tickr-feed 2>/dev/null); then
+    while iptables -D "${refuse_metadata[@]}" "$uid" -j REJECT 2>/dev/null; do :; done
+    userdel tickr-feed
+  fi
+  if getent group tickr-feed >/dev/null; then groupdel tickr-feed; fi
+  rm -f /srv/tickr/etc/feed.env
+  echo "tickr-feed-setup: removed"
+  exit 0
+fi
+
+if [ "$#" -lt 4 ] || ! [[ "$1" =~ ^[1-9][0-9]*$ ]] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]] \
+  || ! [[ "$3" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]]; then
+  echo "tickr-feed-setup: give the uid, the port, the public name and at least one bot address" >&2
+  exit 2
+fi
+uid=$1 port=$2 name=$3
+shift 3
+if [ "${#port}" -gt 5 ] || [ "$port" -gt 65535 ]; then
+  echo "tickr-feed-setup: $port is not a port" >&2
+  exit 2
+fi
+# Another service's port would publish that service under the feed's name.
+for other in TICKR_API_PORT TICKR_API_REMOTE_PORT TICKR_AUTH_PORT TICKR_AUTH_REVOKE_PORT; do
+  taken=$(cat /srv/tickr/etc/ports.env /srv/tickr/etc/auth.env | sed -n "s/^$other=//p" | tail -n 1)
+  if [ -z "$taken" ]; then
+    echo "tickr-feed-setup: $other is in neither ports.env nor auth.env, so port $port cannot be checked" >&2
+    exit 1
+  fi
+  if [ "$port" = "$taken" ]; then
+    echo "tickr-feed-setup: port $port is $other" >&2
+    exit 2
+  fi
+done
+if ! grep -qxF 'import /etc/caddy/sites/*.caddy' /etc/caddy/Caddyfile; then
+  echo "tickr-feed-setup: /etc/caddy/Caddyfile does not import /etc/caddy/sites, install files/Caddyfile first" >&2
+  exit 1
+fi
+for address in "$@"; do
+  # One whole address each: a range or a name would open the feed wider than it looks.
+  python3 -c 'import ipaddress, sys; sys.exit(not ipaddress.IPv4Address(sys.argv[1]).is_global)' \
+    "$address" 2>/dev/null || { echo "tickr-feed-setup: $address is not a public IPv4 address" >&2; exit 2; }
+done
+for other in tickr tickr-auth tickr-keys; do
+  if [ "$uid" = "$(id -u "$other" 2>/dev/null)" ]; then
+    echo "tickr-feed-setup: uid $uid is $other's" >&2
+    exit 2
+  fi
+done
+
+getent group tickr-feed >/dev/null || groupadd --gid "$uid" tickr-feed
+id tickr-feed >/dev/null 2>&1 || useradd --uid "$uid" --gid "$uid" --no-create-home \
+  --home-dir /nonexistent --shell /usr/sbin/nologin tickr-feed
+[ "$(id -u tickr-feed)" = "$uid" ] || { echo "tickr-feed-setup: account tickr-feed has another uid" >&2; exit 1; }
+[ "$(id -G tickr-feed)" = "$uid" ] || { echo "tickr-feed-setup: account tickr-feed is in another group" >&2; exit 1; }
+echo "TICKR_FEED_UID=$uid" > /srv/tickr/etc/feed.env
+chmod 644 /srv/tickr/etc/feed.env
+# As tickr-imds-block.service does at every boot (that unit is not restarted here: Docker requires
+# it, so a restart would restart every container).
+iptables -C "${refuse_metadata[@]}" "$uid" -j REJECT 2>/dev/null \
+  || iptables -I "${refuse_metadata[@]}" "$uid" -j REJECT
+install -d -m 755 /srv/tickr/feed /srv/tickr/feed/etc
+
+install -d -m 755 /etc/caddy/sites
+old=$(mktemp)
+trap 'rm -f "$old"' EXIT
+cp "$site" "$old" 2>/dev/null || : > "$old"
+cat > "$site" <<CADDY
+$name {
+	@bots remote_ip $*
+	handle @bots {
+		reverse_proxy 127.0.0.1:$port
+	}
+	handle {
+		abort
+	}
+}
+CADDY
+chmod 644 "$site"
+if ! reload_caddy; then
+  # The next restart of Caddy must still work: the API's name is served from the same file.
+  if [ -s "$old" ]; then cp "$old" "$site"; else rm -f "$site"; fi
+  echo "tickr-feed-setup: Caddy refuses the new site, nothing of it is kept" >&2
+  exit 1
+fi
+
+systemctl daemon-reload
+systemctl enable tickr-feed-secrets.service
+# Until the owner adds the TICKR_FEED_* names to the secret this fails: noted, never fatal.
+systemctl restart tickr-feed-secrets.service || echo "tickr-feed-secrets: no TICKR_FEED_ names in the secret yet"
+echo "tickr-feed-setup: done"

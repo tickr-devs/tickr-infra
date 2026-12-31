@@ -1,0 +1,69 @@
+"""ops/aws/bot/files/tickr-secrets: which names of a shared secret reach which service's file."""
+
+import json
+import os
+import pwd
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "bot" / "files" / "tickr-secrets"
+ENV = {"tickr-bot/env": {"WEBULL_KEY": "w"},
+       "tickr-bot/massive": {"MASSIVE_API_KEY": "first-bots-token",
+                             "TICKR_FEED_MASSIVE_KEY": "massives-key",
+                             "TICKR_FEED_TOKEN_FIRST": "first-bots-token"}}
+
+
+class SplitTest(unittest.TestCase):
+    def written(self, service: str, stored: dict) -> tuple[int, str, str]:
+        """(exit code, the file, all output) of the script for `service`, with a fake `aws` that
+        serves `stored` and the script's folder and account put in a temporary place."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "stored.json").write_text(json.dumps(stored))
+            aws = root / "aws"
+            aws.write_text(f"#!{sys.executable}\n"
+                           "import json, sys\n"
+                           f"stored = json.load(open({str(root / 'stored.json')!r}))\n"
+                           "name = sys.argv[sys.argv.index('--secret-id') + 1]\n"
+                           "if name not in stored: sys.exit('ResourceNotFoundException')\n"
+                           "print(json.dumps(stored[name]))\n")
+            aws.chmod(0o755)
+            me = pwd.getpwuid(os.getuid()).pw_name
+            text = SCRIPT.read_text().replace('"/run/', f'"{root}/run/')
+            for account in ("tickr-auth", "tickr-keys", "tickr-feed", "tickr"):
+                text = text.replace(f'env", "{account}")', f'env", "{me}")')
+            # only root may give a folder away; the test runs as anybody
+            text = text.replace("os.chown(", "(lambda *_: None)(")
+            script = root / "script"
+            script.write_text(text)
+            done = subprocess.run([sys.executable, str(script), *([] if service == "bot" else [service])],
+                                  env={"PATH": f"{root}:/usr/bin:/bin"}, capture_output=True, text=True)
+            name = "tickr" if service == "bot" else f"tickr-{service}"
+            target = root / "run" / name / "env"
+            return (done.returncode, target.read_text() if target.exists() else "",
+                    done.stdout + done.stderr)
+
+    def test_the_bots_file_never_holds_the_feeds_names(self):
+        code, text, output = self.written("bot", ENV)
+        self.assertEqual((code, text), (0, "MASSIVE_API_KEY='first-bots-token'\nWEBULL_KEY='w'\n"))
+        self.assertNotIn("token", output)
+
+    def test_the_feeds_file_holds_only_its_names(self):
+        code, text, _ = self.written("feed", ENV)
+        self.assertEqual((code, text), (0, "TICKR_FEED_MASSIVE_KEY='massives-key'\n"
+                                           "TICKR_FEED_TOKEN_FIRST='first-bots-token'\n"))
+
+    def test_a_secret_without_the_feeds_names_gives_it_no_file(self):
+        code, text, output = self.written("feed", {"tickr-bot/massive": {"MASSIVE_API_KEY": "k"}})
+        self.assertEqual((code, text), (1, ""))
+        self.assertIn("holds no variable of this service", output)
+
+    def test_the_bot_without_a_market_key_is_as_before(self):
+        self.assertEqual(self.written("bot", {"tickr-bot/env": {"A": "1"}})[:2], (0, "A='1'\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

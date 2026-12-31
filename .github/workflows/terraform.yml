@@ -45,6 +45,12 @@ jobs:
           terraform workspace new second
           terraform workspace select default
           TF_WORKSPACE=second terraform test -filter=tests/further.tftest.hcl
+      - name: Which service's file gets which secret
+        if: matrix.stack == 'ops/aws/bot'
+        run: python3 ops/aws/checks/test_tickr_secrets.py
+      - name: What the shared market feed's setup refuses, writes and removes
+        if: matrix.stack == 'ops/aws/bot'
+        run: python3 ops/aws/checks/test_tickr_feed_setup.py
       - name: User data size
         # validate never renders templatefile(); this renders each first-boot script and fails
         # above EC2's 16 KB user-data limit (ops/aws/checks/user_data_size.py).
@@ -60,7 +66,8 @@ jobs:
     # auth_revoke_port (Caddy's route and the firewall rules), and its [email] sender and ses_region
     # against auth_mail_from and region (who may send tickr-auth's mail, and through where). The credentials worker likewise:
     # config/bot.toml [broker_keys] worker_uid and reader_uid (whom the API and the worker answer
-    # over their socket) against keys_uid and service_uid. The off-server alarm likewise:
+    # over their socket) against keys_uid and service_uid. The shared market feed likewise:
+    # config/feed-share.toml [server] listen_port against feed_port. The off-server alarm likewise:
     # config/bot.toml [offsite_alarm] file and refresh_seconds and [runtime]
     # watchdog_status_stale_seconds against offsite_alarm_file, offsite_refresh_seconds and
     # heartbeat_missing_seconds, runtime/offsite.py FILE_VERSION against
@@ -101,6 +108,7 @@ jobs:
           curl -fsSL "$raw/tickr-web/main/web/Dockerfile" -o web-Dockerfile
           curl -fsSL "$raw/tickr-bot/main/config/auth.toml" -o auth.toml
           curl -fsSL "$raw/tickr-bot/main/config/bot.toml" -o bot.toml
+          curl -fsSL "$raw/tickr-bot/main/config/feed-share.toml" -o feed-share.toml
           curl -fsSL "$raw/tickr-bot/main/src/tickr/runtime/offsite.py" -o offsite.py
           bot_uid=$(sed -n 's/^ *TICKR_UID: "\([0-9]*\)"$/\1/p' bot-image.yml)
           bot_gid=$(sed -n 's/^ *TICKR_GID: "\([0-9]*\)"$/\1/p' bot-image.yml)
@@ -157,6 +165,11 @@ jobs:
           check test -n "$worker_uid"
           check test "$worker_uid" = "$keys_tf"
           check test "$reader_uid" = "$bot_tf"
+          feed_port=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["server"]["listen_port"])' feed-share.toml)
+          feed_tf=$(default_of ops/aws/bot/variables.tf feed_port)
+          echo "feed: listen_port $feed_port, feed_port $feed_tf"
+          check test -n "$feed_port"
+          check test "$feed_port" = "$feed_tf"
           read -r offsite_file refresh_seconds stale_seconds < <(python3 - bot.toml <<'PY'
           import sys, tomllib
           raw = tomllib.load(open(sys.argv[1], "rb"))
