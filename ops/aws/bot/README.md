@@ -44,11 +44,15 @@ Confirm the e-mail from AWS Notifications once. Commit `.terraform.lock.hcl` aft
 
 ## Fill the secret (owner, on the Mac)
 
+This secret is the first server's. A further user's server leaves its own empty: its market key,
+Apple push key and off-server alarm secrets are enough ("A server for another user").
+
 One JSON object, variable name to value, with the names the bot reads (`config/bot.toml`): the
 active environment's Webull app key and secret, `TICKR_TELEGRAM_BOT_TOKEN`,
-`TICKR_TELEGRAM_CHAT_ID` (Telegram is the alert channel on the server; preflight refuses
-without both), and the Massive key when the live feed needs it. The Apple push key has its own
-secret (below). Write it from a file that never enters the repo, then delete the file:
+`TICKR_TELEGRAM_CHAT_ID` (Telegram is this server's main alert channel, tickr-bot `[alerts]
+main_channel`; preflight refuses without both), and the Massive key when the live feed needs it. The
+Apple push key has its own secret (below). Write it from a file that never enters the repo, then
+delete the file:
 
 ```sh
 aws secretsmanager put-secret-value --secret-id tickr-bot/env --secret-string file://bot-env.json
@@ -59,7 +63,8 @@ Never paste a value into a chat, a commit or a shell history.
 
 If the server already runs (the usual case: the apply creates the secret empty), load the new
 value once in an SSM session: `sudo systemctl restart tickr-secrets` (a reboot does the same).
-Until then the bot's jobs refuse to start, as they require `tickr-secrets.service`.
+The bot's jobs require `tickr-secrets.service`: it fails, and they do not start, while none of
+`tickr-bot/env`, `tickr-bot/apns` and `tickr-bot/massive` has a value.
 
 ### Apple push key
 
@@ -127,8 +132,12 @@ terraform workspace select default    # the first server again
 
 The plan must show only things to add. `bot_domain` is refused while it is the first server's name.
 Then, as for the first server: confirm the alarm e-mail, point the name's A record at
-`server_address`, and fill the secrets under this server's names (`terraform output bot_secret`,
-`massive_secret`, `apns_secret`, `offsite_telegram_secret`).
+`server_address`, and fill the secrets under this server's names (`terraform output massive_secret`,
+`apns_secret`, `offsite_telegram_secret`). `bot_secret` stays empty: the user's broker key is entered
+on the site, never here, and their alerts go by push. Push is that server's main alert channel
+(`[alerts] main_channel = "push"` in tickr-bot `config/servers/<name>.toml`), so preflight asks for
+the Apple push key and a signed-in phone there, not for Telegram. `offsite_telegram_secret` gets the
+operator's own two Telegram values, the first server's: a silent server is the operator's to repair.
 
 Before the first server's next apply, check that `terraform workspace show` says `default` and that
 the plan changes nothing by itself: the resources only it owns show as moved to an index (`[0]`,
@@ -332,8 +341,8 @@ old one-point-a-minute heartbeat:
    tickr-heartbeat.timer`. With no `offsite.env` yet it sends only the metric, which the current
    role already allows.
 2. Apply.
-3. Fill the Telegram secret from the Mac with the same two values as in `tickr-bot/env`
-   (`TICKR_TELEGRAM_BOT_TOKEN`, `TICKR_TELEGRAM_CHAT_ID`), the same way as the other secrets
+3. Fill the Telegram secret from the Mac with the same two values as in the first server's
+   `tickr-bot/env` (`TICKR_TELEGRAM_BOT_TOKEN`, `TICKR_TELEGRAM_CHAT_ID`), the same way as the other secrets
    (never on a command line that is logged).
 4. Write `/srv/tickr/etc/offsite.env` (`TICKR_OFFSITE_BUCKET`, `TICKR_OFFSITE_FILE`,
    `TICKR_OFFSITE_MAX_BYTES`, as `user-data.sh` does) through SSM; the next point copies the file.
@@ -559,7 +568,9 @@ depend on it.
 
 The process that takes in a broker key entered on tickr.bot and hands it to the bot (tickr-bot
 `docs/broker-keys.md`, `ops/keys/compose.yaml`). Not started by anything here, and the bot does not
-need it while its key is in `tickr-bot/env`.
+need it while its key is in `tickr-bot/env`. Every server is to take its key this way; the first one's
+moves out of `tickr-bot/env` once (tickr-bot `docs/broker-keys.md`, "Moving a key out of the env
+file").
 
 | Part | What it is |
 |---|---|
@@ -594,8 +605,9 @@ checked again after this one went in), `tickr-keys-setup: done`, `metadata-block
 `caddy-listens` with `loopback-blocked` (root reaches Caddy's port, the account does not),
 `https-open` and `store-closed`.
 
-Filling the secret and starting the worker belong to switching broker keys on, after that whole
-path has had its security review; the steps come with that change.
+Filling the secret and starting the worker belong to switching broker keys on: tickr-bot
+`docs/broker-keys.md`, "Switching on a server". Until then this installation changes nothing for
+the bot.
 
 ## Release image
 

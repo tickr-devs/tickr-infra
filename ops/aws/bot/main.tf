@@ -56,8 +56,9 @@ data "aws_ssm_parameter" "ubuntu" {
 # --- Secret ---------------------------------------------------------------------------------
 
 # The bot's credential variables (Webull app key and secret, Telegram token and chat id, Massive
-# key) as one JSON object {"NAME": "value"}. Created empty: the owner puts the value from his
-# Mac (README); Terraform never holds it. Only the server role may read it.
+# key) as one JSON object {"NAME": "value"}. Created empty: the owner puts the first server's
+# value from the Mac (README), a further server's stays empty (its broker key is entered on the
+# site, its alerts go by push). Terraform never holds the value. Only the server role may read it.
 resource "aws_secretsmanager_secret" "bot_env" {
   name        = "${local.bot}/env"
   description = "Tickr bot credential variables, JSON object of NAME to value; read only by the bot server role"

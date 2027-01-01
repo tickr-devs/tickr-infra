@@ -19,7 +19,8 @@ ENV = {"tickr-bot/env": {"WEBULL_KEY": "w"},
 class SplitTest(unittest.TestCase):
     def written(self, service: str, stored: dict) -> tuple[int, str, str]:
         """(exit code, the file, all output) of the script for `service`, with a fake `aws` that
-        serves `stored` and the script's folder and account put in a temporary place."""
+        serves `stored` (a string in it is the error that secret's read fails with) and the
+        script's folder and account put in a temporary place."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "stored.json").write_text(json.dumps(stored))
@@ -29,6 +30,7 @@ class SplitTest(unittest.TestCase):
                            f"stored = json.load(open({str(root / 'stored.json')!r}))\n"
                            "name = sys.argv[sys.argv.index('--secret-id') + 1]\n"
                            "if name not in stored: sys.exit('ResourceNotFoundException')\n"
+                           "if isinstance(stored[name], str): sys.exit(stored[name])\n"
                            "print(json.dumps(stored[name]))\n")
             aws.chmod(0o755)
             me = pwd.getpwuid(os.getuid()).pw_name
@@ -63,6 +65,29 @@ class SplitTest(unittest.TestCase):
 
     def test_the_bot_without_a_market_key_is_as_before(self):
         self.assertEqual(self.written("bot", {"tickr-bot/env": {"A": "1"}})[:2], (0, "A='1'\n"))
+
+    def test_a_bot_with_nothing_of_its_own_secret_starts_from_the_others(self):
+        others = {name: value for name, value in ENV.items() if name != "tickr-bot/env"}
+        code, text, output = self.written("bot", others)
+        self.assertEqual((code, text), (0, "MASSIVE_API_KEY='first-bots-token'\n"))
+        self.assertIn("tickr-bot/env has no value yet", output)
+
+    def test_a_bot_with_no_secret_filled_gets_no_file(self):
+        code, text, output = self.written("bot", {})
+        self.assertEqual((code, text), (1, ""))
+        self.assertIn("holds no variable of this service", output)
+
+    def test_the_bots_own_secret_that_cannot_be_read_stops_the_start(self):
+        for broken, cause in (("AccessDeniedException", "tickr-bot/env not read"),
+                              (["WEBULL_KEY"], "tickr-bot/env is not a non-empty JSON object"),
+                              ({}, "tickr-bot/env is not a non-empty JSON object")):
+            with self.subTest(cause=cause):
+                code, text, output = self.written("bot", {**ENV, "tickr-bot/env": broken})
+                self.assertEqual((code, text), (1, ""))
+                self.assertIn(cause, output)
+
+    def test_another_service_still_needs_its_own_secret(self):
+        self.assertEqual(self.written("auth", ENV)[:2], (1, ""))
 
     def test_tickr_auths_mail_key_joins_its_file_once_it_has_a_value(self):
         stored = {"tickr-auth/env": {"TICKR_AUTH_GRANT_KEY": "g"}, **ENV}
