@@ -181,8 +181,8 @@ class CriticalFileTest(unittest.TestCase):
         self.assertEqual(critical_paths(known, patterns), known)
 
     def test_ordinary_files_do_not_match(self) -> None:
-        # Left to the triage: documentation, the web and account stacks, the rules, other
-        # workflows and the reviewer's own tests.
+        # Left to the triage: documentation, the account stack, the web stack except
+        # its first-boot script, the rules, other workflows and the reviewer's own tests.
         patterns = load_patterns(CRITICAL_FILE.read_text("utf-8"))
         ordinary = [
             "README.md",
