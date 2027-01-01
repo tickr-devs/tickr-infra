@@ -1,6 +1,6 @@
 #!/bin/bash
 # First boot of the tickr.bot web server (Terraform template: ${domain}, ${bucket}, ${region},
-# ${service_uid}, ${aws_cli_version}, ${aws_cli_sha256}).
+# ${bot_api_origin}, ${service_uid}, ${swap_gb}, ${aws_cli_version}, ${aws_cli_sha256}).
 # Installs Docker and the AWS CLI, creates the service account and the folders, generates the
 # app's secret key and database password ON the machine (they never leave it), and installs
 # tickr-web-deploy, which ship.sh runs over SSM for each release.

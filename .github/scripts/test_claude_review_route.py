@@ -169,6 +169,7 @@ class CriticalFileTest(unittest.TestCase):
             "ops/aws/bot/main.tf",
             "ops/aws/bot/user-data.sh",
             "ops/aws/bot/files/tickr-secrets",
+            "ops/aws/web/user-data.sh",
             ".github/claude-review-critical.txt",
             ".github/claude-review.md",
             ".github/workflows/claude-review.yml",

@@ -18,6 +18,10 @@ variable "bot_api_origin" {
   description = "Origin of the owner's bot API, no trailing slash. user-data.sh writes it into the site's env file: the signed-in pages read the bot there (TICKR_WEB_BOT_API_ORIGIN), and tickr-auth, which signs people in to the site, is at its /auth (TICKR_WEB_SITE_GRANT_ISSUER). Must equal [grant] audience in tickr-bot config/auth.toml (checked by this repo's CI)."
   type        = string
   default     = "https://api.tickr.bot"
+  validation {
+    condition     = can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.bot_api_origin))
+    error_message = "bot_api_origin: want https://host or https://host:port in lower case, with no path and no trailing slash; the site's sign-in issuer is built from it."
+  }
 }
 
 variable "instance_type" {
