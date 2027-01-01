@@ -127,8 +127,9 @@ terraform workspace select default    # the first server again
 
 The plan must show only things to add. `bot_domain` is refused while it is the first server's name.
 Then, as for the first server: confirm the alarm e-mail, point the name's A record at
-`server_address`, and fill the secrets under this server's names (`terraform output bot_secret`,
-`massive_secret`, `apns_secret`, `offsite_telegram_secret`).
+`server_address`, and fill the secrets under this server's names (`terraform output massive_secret`,
+`apns_secret`, `offsite_telegram_secret`). `bot_secret` stays empty: the user's broker key is entered
+on the site, never here, and their alerts go by push.
 
 Before the first server's next apply, check that `terraform workspace show` says `default` and that
 the plan changes nothing by itself: the resources only it owns show as moved to an index (`[0]`,
@@ -559,7 +560,9 @@ depend on it.
 
 The process that takes in a broker key entered on tickr.bot and hands it to the bot (tickr-bot
 `docs/broker-keys.md`, `ops/keys/compose.yaml`). Not started by anything here, and the bot does not
-need it while its key is in `tickr-bot/env`.
+need it while its key is in `tickr-bot/env`. Every server is to take its key this way; the first one's
+moves out of `tickr-bot/env` once (tickr-bot `docs/broker-keys.md`, "Moving a key out of the env
+file").
 
 | Part | What it is |
 |---|---|
@@ -594,8 +597,9 @@ checked again after this one went in), `tickr-keys-setup: done`, `metadata-block
 `caddy-listens` with `loopback-blocked` (root reaches Caddy's port, the account does not),
 `https-open` and `store-closed`.
 
-Filling the secret and starting the worker belong to switching broker keys on, after that whole
-path has had its security review; the steps come with that change.
+Filling the secret and starting the worker belong to switching broker keys on: tickr-bot
+`docs/broker-keys.md`, "Switching on a server". Until then this installation changes nothing for
+the bot.
 
 ## Release image
 
