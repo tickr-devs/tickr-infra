@@ -17,5 +17,8 @@
 ops/github/claude-review*
 # The bot's server: it holds the broker keys, starts the bot and runs sign-in.
 ops/aws/bot/*
+# The web server's first boot: it writes the issuer and the audience the site trusts to sign
+# people in. Their sources in variables.tf are compared with tickr-bot by the server-uids job.
+ops/aws/web/user-data.sh
 # Its documentation: a Markdown file changes no server, so the triage decides by meaning.
 !ops/*.md

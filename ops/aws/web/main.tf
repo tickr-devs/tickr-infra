@@ -246,6 +246,7 @@ resource "aws_instance" "web" {
     domain          = var.domain
     bucket          = aws_s3_bucket.web.id
     region          = var.region
+    bot_api_origin  = var.bot_api_origin
     service_uid     = var.service_uid
     swap_gb         = var.swap_gb
     aws_cli_version = var.installers.aws_cli_version
