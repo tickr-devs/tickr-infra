@@ -14,6 +14,12 @@ variable "domain" {
   default     = "tickr.bot"
 }
 
+variable "bot_api_origin" {
+  description = "Origin of the owner's bot API, no trailing slash. user-data.sh writes it into the site's env file: the signed-in pages read the bot there (TICKR_WEB_BOT_API_ORIGIN), and tickr-auth, which signs people in to the site, is at its /auth (TICKR_WEB_SITE_GRANT_ISSUER). Must equal [grant] audience in tickr-bot config/auth.toml (checked by this repo's CI)."
+  type        = string
+  default     = "https://api.tickr.bot"
+}
+
 variable "instance_type" {
   description = "Web server size: t4g.micro = 2 Graviton vCPU, 1 GB, about 6.13 USD a month on demand. Sized on measured use (2026-11-26: CPU 2 % average, 23 % peak during a build; 639 MB in use including the system, containers about 125 MB). Grow to t4g.small (2 GB, 12.26 USD) if memory runs short. A change stops and starts the machine on apply (1-2 minutes of downtime; the database stays on its disk)."
   type        = string

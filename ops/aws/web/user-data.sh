@@ -42,8 +42,11 @@ if [ ! -f /srv/tickr-web/etc/env ]; then
   cat > /srv/tickr-web/etc/env <<ENV
 TICKR_WEB_HOST='${domain}'
 TICKR_WEB_SECRET_KEY='$key'
-TICKR_WEB_FROM_EMAIL='tickr.bot <hello@${domain}>'
+TICKR_WEB_FROM_EMAIL='"Tickr.bot" <hello@${domain}>'
 TICKR_WEB_SES_REGION='${region}'
+TICKR_WEB_BOT_API_ORIGIN='${bot_api_origin}'
+TICKR_WEB_SITE_GRANT_AUDIENCE='https://${domain}/site'
+TICKR_WEB_SITE_GRANT_ISSUER='${bot_api_origin}/auth'
 ENV
   unset key
 fi

@@ -62,8 +62,9 @@ HTTPS is strict for a year on `tickr.bot` **and every subdomain** (HSTS with
    ```
    Caddy gets the HTTPS certificate by itself once the DNS records have spread (minutes to an
    hour).
-5. Owner account, then sign in at https://tickr.bot/login with the emailed code and add a passkey
-   (the admin at /app/admin/ needs a passkey sign-in):
+5. Owner account, with the address the owner has at tickr-auth (on the bot server, which keeps the
+   passkeys: sign-in at https://tickr.bot/login goes through it and opens the site account with the
+   same address). Then sign in with that passkey:
    ```sh
    aws ssm start-session --target "$(terraform output -raw instance_id)"
    sudo -u tickrweb sh -c 'cd /srv/tickr-web/repo/web/deploy && set -a && . /srv/tickr-web/etc/compose.env && set +a && docker compose exec app /entrypoint.sh /venv/bin/python manage.py invite you@example.com --superuser'

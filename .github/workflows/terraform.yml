@@ -64,7 +64,8 @@ jobs:
     # service_uid. tickr-auth likewise: server-image.yml TICKR_AUTH_UID/GID against auth_uid, and
     # tickr-bot config/auth.toml's listen port and revoke port against auth_port and
     # auth_revoke_port (Caddy's route and the firewall rules), and its [email] sender and ses_region
-    # against auth_mail_from and region (who may send tickr-auth's mail, and through where). The credentials worker likewise:
+    # against auth_mail_from and region (who may send tickr-auth's mail, and through where), and its grant
+    # audience, issuer and site audience against ops/aws/web bot_api_origin and domain (the site's env file). The credentials worker likewise:
     # config/bot.toml [broker_keys] worker_uid and reader_uid (whom the API and the worker answer
     # over their socket) against keys_uid and service_uid. The shared market feed likewise:
     # config/feed-share.toml [server] listen_port against feed_port. The off-server alarm likewise:
@@ -154,6 +155,22 @@ jobs:
           check test -n "$sender"
           check test "$sender" = "$from_tf"
           check test "$ses_region" = "$region_tf"
+          read -r grant_audience issuer site_audience < <(python3 - auth.toml <<'PY'
+          import sys, tomllib
+          raw = tomllib.load(open(sys.argv[1], "rb"))
+          print(raw["grant"]["audience"], raw["grant"]["issuer"], raw["site"]["grant_audience"])
+          PY
+          )
+          web_default() {  # $1 variable name in ops/aws/web: its default, a string
+            sed -n '/^variable "'"$1"'"/,/^}/s/^ *default *= *"\(.*\)"$/\1/p' ops/aws/web/variables.tf
+          }
+          origin_tf=$(web_default bot_api_origin)
+          domain_tf=$(web_default domain)
+          echo "site sign-in: bot $grant_audience/$origin_tf, issuer $issuer, site audience $site_audience for $domain_tf"
+          check test -n "$grant_audience"
+          check test "$grant_audience" = "$origin_tf"
+          check test "$issuer" = "$origin_tf/auth"
+          check test "$site_audience" = "https://$domain_tf/site"
           read -r worker_uid reader_uid < <(python3 - bot.toml <<'PY'
           import sys, tomllib
           keys = tomllib.load(open(sys.argv[1], "rb"))["broker_keys"]
