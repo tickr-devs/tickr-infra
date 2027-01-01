@@ -46,9 +46,10 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "offsite" {
   }
 }
 
-# The Telegram bot token and chat id (TICKR_TELEGRAM_BOT_TOKEN, TICKR_TELEGRAM_CHAT_ID, the same
-# values as in tickr-bot/env) as one JSON object. A secret of its own: the function must never
-# read tickr-bot/env, which holds the broker keys. Created empty and filled by the owner (README).
+# The Telegram bot token and chat id (TICKR_TELEGRAM_BOT_TOKEN, TICKR_TELEGRAM_CHAT_ID, the
+# operator's, as in the first server's tickr-bot/env) as one JSON object. A secret of its
+# own: the function must never read tickr-bot/env, which holds the broker keys. Created empty and
+# filled by the owner (README).
 resource "aws_secretsmanager_secret" "offsite_telegram" {
   name        = "${local.bot}/offsite-telegram"
   description = "Telegram variables of the off-server alarm, JSON object of NAME to value; read only by the off-server alarm function"

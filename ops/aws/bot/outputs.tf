@@ -9,7 +9,7 @@ output "instance_id" {
 }
 
 output "bot_secret" {
-  description = "Secrets Manager secret the owner fills with the bot's credential variables (README)."
+  description = "Secrets Manager secret for the bot's credential variables: the owner fills the first server's, a further server's stays empty (README)."
   value       = aws_secretsmanager_secret.bot_env.name
 }
 
